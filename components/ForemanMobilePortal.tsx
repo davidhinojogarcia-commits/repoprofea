@@ -208,6 +208,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
   const [date,setDate]=useState(today());
   const [attendanceEvidence,setAttendanceEvidence]=useState<any>(null);
   const [attendanceSigning,setAttendanceSigning]=useState(false);
+  const [attendanceSignatureRevision,setAttendanceSignatureRevision]=useState<string|null>(null);
   const [rows,setRows]=useState<ForemanAttendanceRow[]>([]);
   const [signing,setSigning]=useState<{workerId:number;kind:'entry'|'exit'}|null>(null);
   const [saving,setSaving]=useState(false);
@@ -259,6 +260,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
   const [expandedMandatoryDocuments,setExpandedMandatoryDocuments]=useState<Set<string>>(new Set());
   const [mandatorySignatureImages,setMandatorySignatureImages]=useState<Record<string,Record<string,string>>>({});
   const [foremanDocumentSigning,setForemanDocumentSigning]=useState<string|null>(null);
+  const [foremanDocumentSignatureRevision,setForemanDocumentSignatureRevision]=useState<string|null>(null);
   const [foremanEvidence,setForemanEvidence]=useState<Record<string,{signed:boolean;signature?:string;signedAt?:string}>>({});
   useEffect(()=>{
     let alive=true;
@@ -281,7 +283,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
   const [localSaveStatus,setLocalSaveStatus]=useState('Recuperando trabajo…');
   const [connectionOnline,setConnectionOnline]=useState(navigator.onLine);
   const workspaceRef=useRef<any>(null);
-  workspaceRef.current={signing,mandatorySigning,foremanDocumentSigning,docSigning,attendanceSigning,rowDraft:localRowsRef.current,tab,date,rows,trainingAction,trainingDuration,epiSelection,machineryByWorker,globalMachinery,docType,workerId,answers,docSignatures,correctionDocumentId,
+  workspaceRef.current={signing,mandatorySigning,foremanDocumentSigning,docSigning,attendanceSigning,attendanceSignatureRevision,foremanDocumentSignatureRevision,rowDraft:localRowsRef.current,tab,date,rows,trainingAction,trainingDuration,epiSelection,machineryByWorker,globalMachinery,docType,workerId,answers,docSignatures,correctionDocumentId,
     selectedPeriodKeys:[...selectedPeriodKeys],selectedMandatoryPeriodKeys:[...selectedMandatoryPeriodKeys],expandedMandatoryDocuments:[...expandedMandatoryDocuments],mandatoryWorkerChoice};
   const restoreWorkspace=async(vault:ForemanVault)=>{
     if(workspaceRestoredRef.current)return;
@@ -289,6 +291,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
     if(draft){
       setTab(draft.tab);setDate(draft.date);setRows(draft.rows||[]);
       setSigning(draft.signing||null);setMandatorySigning(draft.mandatorySigning||null);setForemanDocumentSigning(draft.foremanDocumentSigning||null);setDocSigning(draft.docSigning||null);setAttendanceSigning(Boolean(draft.attendanceSigning));
+      setAttendanceSignatureRevision(draft.attendanceSignatureRevision??null);setForemanDocumentSignatureRevision(draft.foremanDocumentSignatureRevision??null);
       localRowsRef.current=draft.rowDraft||null;
       setTrainingAction(draft.trainingAction);setTrainingDuration(draft.trainingDuration);
       setEpiSelection(draft.epiSelection);setMachineryByWorker(draft.machineryByWorker);setGlobalMachinery(draft.globalMachinery);
@@ -307,7 +310,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
     void vaultRef.current?.put('workspace',workspaceRef.current).then(()=>{if(active)setLocalSaveStatus('Guardado en este dispositivo');})
       .catch(()=>{if(active)setLocalSaveStatus('No se pudo guardar en este dispositivo. Comprueba el espacio disponible.');});
     return()=>{active=false;};
-  },[signing,mandatorySigning,foremanDocumentSigning,docSigning,attendanceSigning,workspaceReady,tab,date,rows,trainingAction,trainingDuration,epiSelection,machineryByWorker,globalMachinery,docType,workerId,answers,docSignatures,correctionDocumentId,selectedPeriodKeys,selectedMandatoryPeriodKeys,expandedMandatoryDocuments,mandatoryWorkerChoice]);
+  },[signing,mandatorySigning,foremanDocumentSigning,docSigning,attendanceSigning,attendanceSignatureRevision,foremanDocumentSignatureRevision,workspaceReady,tab,date,rows,trainingAction,trainingDuration,epiSelection,machineryByWorker,globalMachinery,docType,workerId,answers,docSignatures,correctionDocumentId,selectedPeriodKeys,selectedMandatoryPeriodKeys,expandedMandatoryDocuments,mandatoryWorkerChoice]);
   useEffect(()=>{
     if(!workspaceReady||storageBlockedRef.current)return;
     void vaultRef.current?.put('preview',pdfPreview?{base64:bytesToBase64(pdfPreview.bytes),title:pdfPreview.title,notice:pdfPreview.notice,documentId:pdfPreview.documentId}:null)
@@ -1454,7 +1457,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
         <h4 className="font-black text-blue-900">Firma del encargado · Todas las páginas</h4>
         <p className="mt-1 text-sm text-blue-900">{foremanRequired?'Firma obligatoria antes de enviar.':'Firma habilitada por el supervisor.'} Su recuadro se repetirá en cada hoja.</p>
         <div className="mt-2 font-bold text-sm">{foremanSigned?'✓ Firma del encargado guardada': 'Pendiente de firma del encargado'}</div>
-        {!closed&&<button type="button" disabled={saving} onClick={()=>setForemanDocumentSigning(doc.id)} className="mt-3 min-h-[52px] w-full rounded-xl bg-[#00548E] px-3 py-3 font-black text-white">{foremanSigned?'Volver a firmar como encargado':'Firmar como encargado'}</button>}
+        {!closed&&<button type="button" disabled={saving} onClick={()=>{setForemanDocumentSignatureRevision(foremanEvidence[doc.id]?.signedAt??null);setForemanDocumentSigning(doc.id);}} className="mt-3 min-h-[52px] w-full rounded-xl bg-[#00548E] px-3 py-3 font-black text-white">{foremanSigned?'Volver a firmar como encargado':'Firmar como encargado'}</button>}
       </div>}
       {!closed&&pendingRequired>0&&<p className="mt-3 text-sm font-bold text-amber-900">Faltan {pendingRequired} firma(s) obligatoria(s) para enviar.</p>}
       {!closed&&isImportedMandatory&&<p className="mt-3 text-sm text-slate-600">Si una firma está mal colocada, pide al supervisor que retire el documento del portal y corrija su posición. No hace falta repetirla si corresponde a la persona correcta.</p>}
@@ -1671,7 +1674,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
             </div>
           </div>
         </div>)}
-        {attendanceTemplate&&<div className="rounded-2xl border-2 border-blue-200 bg-blue-50 p-4 text-slate-900"><h3 className="font-black">Firma del encargado</h3><p className="mt-1 text-sm">Completa primero las firmas de entrada y salida. Si cambias la jornada, el encargado deberá firmar de nuevo.</p><p className="mt-1 text-sm">{attendanceForemanSigned?'Firma guardada y verificada':attendanceTemplate.required?'Firma obligatoria pendiente':'Firma pendiente'}</p><button type="button" disabled={saving||attendanceLocked||!controlRows.length} onClick={()=>setAttendanceSigning(true)} className="mt-3 min-h-[52px] w-full rounded-xl bg-[#00548E] px-3 py-3 font-black text-white">Firmar como encargado</button></div>}
+        {attendanceTemplate&&<div className="rounded-2xl border-2 border-blue-200 bg-blue-50 p-4 text-slate-900"><h3 className="font-black">Firma del encargado</h3><p className="mt-1 text-sm">Completa primero las firmas de entrada y salida. Si cambias la jornada, el encargado deberá firmar de nuevo.</p><p className="mt-1 text-sm">{attendanceForemanSigned?'Firma guardada y verificada':attendanceTemplate.required?'Firma obligatoria pendiente':'Firma pendiente'}</p><button type="button" disabled={saving||attendanceLocked||!controlRows.length} onClick={()=>{setAttendanceSignatureRevision(attendanceEvidence?.workDate===date?attendanceEvidence.signedAt??null:null);setAttendanceSigning(true);}} className="mt-3 min-h-[52px] w-full rounded-xl bg-[#00548E] px-3 py-3 font-black text-white">Firmar como encargado</button></div>}
         <div className="fp-action-row fp-action-row--stack-mobile grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button disabled={saving||attendanceLocked||!controlRows.length} onClick={()=>void persist(rows,'draft')} className="w-full rounded-2xl border border-slate-300 bg-white py-4 font-black text-slate-800 disabled:opacity-50">{saving?<Loader2 className="w-5 h-5 animate-spin mx-auto"/>:<><Save className="inline w-5 h-5 mr-2"/>Guardar cambios</>}</button>
           <button disabled={saving||attendanceLocked||!controlRows.length||completedToday!==controlRows.length||Boolean(attendanceTemplate?.required&&!attendanceForemanSigned)} onClick={()=>void persist(controlRows,'completed')} className="w-full rounded-2xl bg-emerald-600 text-white py-4 font-black disabled:opacity-50">{saving?<Loader2 className="w-5 h-5 animate-spin mx-auto"/>:<><CheckCircle2 className="inline w-5 h-5 mr-2"/>Finalizar y enviar control horario</>}</button>
@@ -2045,7 +2048,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
     {pdfPreview&&<PdfCanvasPreview vault={vaultRef.current} bytes={pdfPreview.bytes} title={pdfPreview.title} notice={pdfPreview.notice} onClose={closePdfPreview}/>} 
     {attendanceSigning&&<SignaturePad draft={{vault:vaultRef.current,key:'attendance-foreman:'+date}} title="Firma del encargado · Control horario" onCancel={()=>setAttendanceSigning(false)} onSave={async image=>{
       setSaving(true);
-      try{if(!navigator.onLine){await queueOfflineAttendance(token,date,controlRows,'foreman',image);setAttendanceSigning(false);setOperationFeedback('Firma del encargado guardada en este dispositivo. Pendiente de sincronizar.');return;}await saveForemanAttendance(token,date,controlRows,'draft');await signAttendanceAsForeman(token,date,image);const evidence=await getAttendanceForemanEvidence(token,date);if(!evidence.signed)throw new Error('No se pudo verificar la firma.');setAttendanceEvidence({...evidence,workDate:date});setError('');setAttendanceSigning(false);}
+      try{if(!navigator.onLine){await queueOfflineAttendance(token,date,controlRows,'foreman',image);setAttendanceSigning(false);setOperationFeedback('Firma del encargado guardada en este dispositivo. Pendiente de sincronizar.');return;}await saveForemanAttendance(token,date,controlRows,'draft');await signAttendanceAsForeman(token,date,image,attendanceSignatureRevision);const evidence=await getAttendanceForemanEvidence(token,date);if(!evidence.signed)throw new Error('No se pudo verificar la firma.');setAttendanceEvidence({...evidence,workDate:date});setError('');setAttendanceSigning(false);}
       catch(e:any){setError(e.message);throw e;}finally{setSaving(false);}
     }}/>}
     {signing&&<SignaturePad draft={{vault:vaultRef.current,key:'attendance:'+date+':'+signing.workerId+':'+signing.kind}} title={`Firma de ${signing.kind==='entry'?'entrada':'salida'}`} onSave={img=>applySignature(img)} onCancel={()=>setSigning(null)}/>}
@@ -2058,7 +2061,7 @@ const ForemanMobilePortalContent: React.FC<{ token: string }> = ({ token }) => {
           await queuePortalSignature(token,{documentId,signature:img,foreman:true});
           setForemanDocumentSigning(null);setOperationFeedback('Firma del encargado guardada en este dispositivo. Pendiente de sincronizar.');return;
         }
-        await signImportedDocumentAsForeman(token,documentId,img);
+        await signImportedDocumentAsForeman(token,documentId,img,foremanDocumentSignatureRevision);
         const evidence=await getImportedForemanSignature(token,documentId);
         if(!evidence.signed||!evidence.signature)throw new Error('No ha sido posible verificar la firma guardada.');
         setForemanEvidence(current=>({...current,[documentId]:evidence}));

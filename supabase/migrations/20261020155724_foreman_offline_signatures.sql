@@ -370,3 +370,71 @@ begin
 end $$;
 revoke all on function public.save_foreman_attendance(text,date,jsonb,text) from public;
 grant execute on function public.save_foreman_attendance(text,date,jsonb,text) to anon,authenticated;
+
+
+-- The foreman can replace a signature only after seeing its current revision.
+-- The original three-argument RPC remains usable for unsigned slots and identical retries.
+do $$begin
+ if to_regprocedure('foreman_private.sign_foreman_document_legacy(text,uuid,text)') is null then
+  alter function public.sign_foreman_document_as_foreman(text,uuid,text) set schema foreman_private;
+  alter function foreman_private.sign_foreman_document_as_foreman(text,uuid,text) rename to sign_foreman_document_legacy;
+ end if;
+ if to_regprocedure('foreman_private.sign_foreman_day_legacy(text,date,text)') is null then
+  alter function public.sign_attendance_as_foreman(text,date,text) set schema foreman_private;
+  alter function foreman_private.sign_attendance_as_foreman(text,date,text) rename to sign_foreman_day_legacy;
+ end if;
+end $$;
+revoke all on function foreman_private.sign_foreman_document_legacy(text,uuid,text),
+ foreman_private.sign_foreman_day_legacy(text,date,text) from public,anon,authenticated;
+
+create or replace function public.sign_foreman_document_as_foreman(
+ p_token text,p_document_id uuid,p_signature text,p_expected_signed_at timestamptz
+) returns jsonb language plpgsql security definer set search_path=public,extensions as $$
+declare current_signature public.foreman_document_signatures%rowtype;
+begin
+ perform 1 from public.foreman_mandatory_documents d join public.foreman_portal_access a
+ on a.owner_id=d.owner_id and lower(a.obra)=lower(d.obra)
+ where d.id=p_document_id and d.lifecycle_status is distinct from 'ARCHIVED' and a.active
+ and a.token_hash=encode(digest(trim(coalesce(p_token,'')),'sha256'),'hex') for update of d;
+ if not found then raise exception 'Documento no disponible o acceso revocado';end if;
+ select * into current_signature from public.foreman_document_signatures where document_id=p_document_id;
+ if current_signature.signature is distinct from p_signature
+ and current_signature.signed_at is distinct from p_expected_signed_at then
+  raise exception 'La firma del encargado ha cambiado. Actualiza el documento antes de volver a firmar.';
+ end if;
+ return foreman_private.sign_foreman_document_legacy(p_token,p_document_id,p_signature);
+end $$;
+
+create or replace function public.sign_attendance_as_foreman(
+ p_token text,p_work_date date,p_signature text,p_expected_signed_at timestamptz
+) returns jsonb language plpgsql security definer set search_path=public,extensions as $$
+declare current_evidence jsonb;
+begin
+ select d.foreman_signature_evidence into current_evidence
+ from public.foreman_attendance_days d join public.foreman_portal_access a
+ on a.owner_id=d.owner_id and lower(a.obra)=lower(d.obra)
+ where d.work_date=p_work_date and a.active
+ and a.token_hash=encode(digest(trim(coalesce(p_token,'')),'sha256'),'hex') for update of d;
+ if not found then raise exception 'Jornada no disponible o acceso revocado';end if;
+ if (current_evidence->>'signature') is distinct from p_signature
+ and (current_evidence->>'signedAt')::timestamptz is distinct from p_expected_signed_at then
+  raise exception 'La firma del encargado ha cambiado. Actualiza la jornada antes de volver a firmar.';
+ end if;
+ return foreman_private.sign_foreman_day_legacy(p_token,p_work_date,p_signature);
+end $$;
+
+create or replace function public.sign_foreman_document_as_foreman(p_token text,p_document_id uuid,p_signature text)
+returns jsonb language sql security invoker set search_path='' as $$
+ select public.sign_foreman_document_as_foreman(p_token,p_document_id,p_signature,null::timestamptz)
+$$;
+create or replace function public.sign_attendance_as_foreman(p_token text,p_work_date date,p_signature text)
+returns jsonb language sql security invoker set search_path='' as $$
+ select public.sign_attendance_as_foreman(p_token,p_work_date,p_signature,null::timestamptz)
+$$;
+revoke all on function public.sign_foreman_document_as_foreman(text,uuid,text,timestamptz),
+ public.sign_attendance_as_foreman(text,date,text,timestamptz),
+ public.sign_foreman_document_as_foreman(text,uuid,text),public.sign_attendance_as_foreman(text,date,text) from public;
+grant execute on function public.sign_foreman_document_as_foreman(text,uuid,text,timestamptz),
+ public.sign_attendance_as_foreman(text,date,text,timestamptz),
+ public.sign_foreman_document_as_foreman(text,uuid,text),public.sign_attendance_as_foreman(text,date,text) to anon,authenticated;
+notify pgrst,'reload schema';

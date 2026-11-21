@@ -915,8 +915,8 @@ export async function loadForemanSignatureTemplate(documentId:string,modelKey:st
 export async function saveForemanSignatureTemplate(documentId:string,modelKey:string,layout:import('../lib/foremanSignatureTemplate').ForemanSignatureTemplate){
   return supabase.rpc('save_foreman_signature_template',{p_document_id:documentId,p_model_key:modelKey,p_layout:layout});
 }
-export async function signImportedDocumentAsForeman(token:string,documentId:string,signature:string){
-  return withForemanTimeout(supabase.rpc('sign_foreman_document_as_foreman',{p_token:token,p_document_id:documentId,p_signature:signature}),'No se pudo guardar la firma del encargado.');
+export async function signImportedDocumentAsForeman(token:string,documentId:string,signature:string,expectedSignedAt:string|null){
+  return withForemanTimeout(supabase.rpc('sign_foreman_document_as_foreman',{p_token:token,p_document_id:documentId,p_signature:signature,p_expected_signed_at:expectedSignedAt}),'No se pudo guardar la firma del encargado.');
 }
 export async function getImportedForemanSignature(token:string,documentId:string):Promise<{signed:boolean;signature?:string;signedAt?:string}>{
   return withForemanTimeout(supabase.rpc('get_foreman_document_signature',{p_token:token,p_document_id:documentId}),'No se pudo recuperar la firma del encargado.');
@@ -925,8 +925,8 @@ export async function getImportedForemanSignature(token:string,documentId:string
 export function getAttendanceForemanEvidence(token:string,workDate:string){
   return withForemanTimeout(supabase.rpc('get_attendance_foreman_evidence',{p_token:token,p_work_date:workDate}),'No se pudo comprobar la firma del control horario.');
 }
-export function signAttendanceAsForeman(token:string,workDate:string,signature:string){
-  return withForemanTimeout(supabase.rpc('sign_attendance_as_foreman',{p_token:token,p_work_date:workDate,p_signature:signature}),'No se pudo guardar la firma del encargado.');
+export function signAttendanceAsForeman(token:string,workDate:string,signature:string,expectedSignedAt:string|null){
+  return withForemanTimeout(supabase.rpc('sign_attendance_as_foreman',{p_token:token,p_work_date:workDate,p_signature:signature,p_expected_signed_at:expectedSignedAt}),'No se pudo guardar la firma del encargado.');
 }
 export function saveAttendanceForemanTemplate(documentId:string,layout:import('../lib/foremanSignatureTemplate').ForemanSignatureTemplate){
   return supabase.rpc('save_attendance_foreman_template',{p_document_id:documentId,p_layout:layout});
