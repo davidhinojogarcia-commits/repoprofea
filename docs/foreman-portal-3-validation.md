@@ -1,58 +1,55 @@
-# Portal de encargados: persistencia, modo offline y gestión de cambios
+# Portal de encargados: matriz final de validación del PR #298
 
-Base revisada: `main` en `cfa9ec9770159006503f6c4e76d2cd87d8c7a717`.
+Fecha de revisión: 27 de noviembre de 2026.
 
-## Cambios
+## Estado observado
 
-- Borrador de trabajo en IndexedDB: pestaña, fecha, formularios, selecciones, documentos expandidos, filas editadas y pantalla de firma. Recuperación del PDF identificado y su desplazamiento. Los trazos terminados se conservan por documento, persona y modalidad.
-- Almacén cifrado AES-GCM, con claves distintas para identificación y cifrado, separado por acceso del portal. No guarda el token dentro de IndexedDB ni introduce documentos privados en la caché pública de la PWA. No sustituye las protecciones del dispositivo ni protege frente a scripts ejecutados en la propia aplicación.
-- Comprobación online del acceso antes de restaurar datos. Acceso offline limitado a 24 horas desde la verificación. Desvincular elimina los registros protegidos del acceso actual. Una revocación solo puede conocerse al recuperar la conexión.
-- Descarga individual y secuencial de documentos, comprobación SHA-256, preparación del visor PDF y retirada de copias locales. Los PDF importados conservan sus bytes; los documentos operativos usan el generador existente.
-- Firma local de documentos descargados y jornadas previamente preparadas con conexión. Las horas de una jornada deben coincidir con la preparación; los cambios exigen preparar de nuevo con conexión.
-- Cola persistente con Web Locks, UUID por operación, reintento al volver a primer plano o reconectar, espera progresiva y botón manual. Solo se retira una operación tras confirmación del servidor. No se presupone ejecución del navegador en segundo plano.
-- El servidor vuelve a comprobar acceso, obra, propietario, versión, plantilla y firmas anteriores. Recibos de idempotencia privados; el mismo UUID con contenido distinto se rechaza. Los bloqueos serializan también los circuitos heredados de firma y guardado.
-- Una operación nunca intentada puede cancelarse; las operaciones con envío incierto se conservan para conciliación. No se presentan como recibidas por el supervisor.
-- Apartado de documentos firmados agrupado por periodo documental, mes y quincena; búsqueda por trabajador/documento. Se conserva ver/compartir y actualizar. Los pendientes mantienen los selectores de periodo existentes.
-- Solicitudes para rectificar, sustituir, anular o retirar documentos del circuito de documentos obligatorios. El supervisor consulta y resuelve; rectificar/sustituir exige importar primero una versión nueva sin firmas de la misma obra. El anterior se archiva y conserva sus PDF y firmas. Las solicitudes registran motivo, actor y tiempos de servidor.
-- Actas publicadas: listado local y descarga explícita del PDF para consultar sin cobertura. Las órdenes siguen requiriendo conexión.
+- PR: [#298](https://github.com/davidhinojogarcia-commits/repoprofea/pull/298), abierto, en borrador y sin fusionar.
+- Revisión de código observada: head `ff517d9555e28c63a88e1fa25028b6494e639329`; base `main` en `f54470a2ced36f016bd53d4f98cfdd0fb51074dd`.
+- GitHub informa `mergeable: true`. Esto indica que no se detecta un bloqueo de fusión en ese instante; no acredita las pruebas funcionales ni la aprobación para producción.
+- CI #2424 terminó correctamente. La ejecución de PR probó el merge temporal `0cb26c9f3e4d13dd4cdce9b43929a202cbe3d0c1` (head y base indicados arriba). Incluyó TypeScript, build, smoke de producción, regresiones automáticas del portal y pruebas de navegador Chromium/WebKit.
+- La matriz documental añadida después de esa ejecución no modifica código ni SQL. La CI del SHA que resulte de este commit debe volver a quedar verde antes de decidir una fusión.
+- No hay una revisión formal `APPROVE` registrada. El PR continúa en borrador y no tiene aprobación de producción.
 
-## Pruebas locales
+## Evidencia confirmada
 
-```sh
-npm ci
-npm run lint
-npm run build
-npm run test:foreman-offline
-npm run test:foreman-publication
-npm run test:mandatory-persistence
-npm run test:visit-minutes
-npm run test:independent-foreman-browser
-```
+| Área | Confirmado | Límite de la evidencia |
+| --- | --- | --- |
+| CI | CI #2424: job de build, validación TypeScript, build de aplicación, smoke y pasos de regresión completados correctamente. | Resultado del merge temporal `0cb26c9`, no aprobación de producción. Tras el commit de esta matriz, exigir CI verde para la revisión candidata final. |
+| Automatización de portal | La CI incluye smoke de recarga/firma del encargado, regresiones de interfaz móvil/tablet en Chromium y WebKit y regresiones automáticas de persistencia/caché. | Chromium/WebKit y tamaños de viewport no sustituyen el uso en iPhone, Android o iPad físicos. |
+| Migración y permisos estructurales | El comentario técnico del 17/11 informa de una ejecución SQL dentro de `BEGIN … ROLLBACK` sobre un esquema PostgreSQL real, con comprobaciones del esquema privado, RLS y permisos directos. | Fue reversible; no acredita la aplicación persistente en una instancia aislada reconstruida con toda la cadena ni las llamadas REST/RPC con JWT y roles reales. No se ha aplicado permanentemente a producción. |
+| Diseño offline | El código y las pruebas automatizadas cubren almacenamiento local cifrado, cola, reintentos y recuperación en los escenarios automatizados documentados. | Las pruebas con RPC simulado o emulación no acreditan permisos efectivos, concurrencia real entre dispositivos ni compatibilidad física completa. |
 
-- TypeScript y build de producción: pasan. Advertencia de tamaño de bundles de PDF/hojas de cálculo presente; no es error de compilación.
-- PostgreSQL mediante PGlite: nuevas funciones y políticas, alcance, recibos, rechazo de otra firma, modificación/retirada/revocación, permisos de aprobación, conservación del original, sustitución sin firmas y jornada preparada con entrada/salida/encargado.
-- Navegador Chromium: IndexedDB real y Service Worker real; reapertura sin red, cifrado, separación de accesos, cola tras recarga, sincronización única, conflicto, caducidad y limpieza. El transporte RPC está simulado en esta prueba; no es una prueba contra producción.
-- Navegador Chromium de la interfaz completa con servicios simulados: navegación, recuperación del documento expandido, cuatro exclusiones de firma del encargado, EPIs/formación/maquinaria, captura azul, control horario y visor/compartir PDF. Vista de 390/820/1440 px y temas claro/oscuro. Capturas inspeccionadas del visor móvil.
-- Regresiones: publicación, geometrías/solapamiento, editor de posiciones, recibos, clasificación, plantilla del encargado, PDF original, persistencia y actas. Las pruebas de actas usan PostgreSQL y PDF reales, Gmail/Storage simulados; no se envían correos reales.
-- CI incorpora `test:foreman-offline` después de instalar Chromium. El resultado remoto se debe comprobar en el PR; no equivale a los resultados locales.
+## Matriz de validaciones pendientes
 
-## Pendiente antes de dar por cerrado todo el alcance
+| Orden | Control | Estado | Evidencia requerida para marcarlo como superado |
+| --- | --- | --- | --- |
+| 1 | **M1 · Migración aislada** | Pendiente; hay solo un ensayo reversible parcial. | Crear una instancia de pruebas aislada, reconstruir la cadena real de migraciones y aplicar de forma persistente la migración candidata. Sembrar datos sintéticos representativos antes del cambio; verificar esquema y funciones heredadas, firmas, PDF/hash, sustitución y conservación del original. Comprobar restauración de una copia antes del cambio. No usar producción como entorno de prueba. |
+| 2 | **P1 · RLS y permisos efectivos** | Pendiente; las comprobaciones estructurales informadas no bastan. | Contra la instancia M1, probar REST/RPC con clave pública y JWT de dos encargados, supervisor propietario y otro usuario. Verificar token ausente, inválido o revocado; obra/propietario ajenos; lectura y resolución autorizadas; acceso directo a tablas y esquema privado. Cada intento no autorizado debe rechazarse y dejar la base sin mutaciones ni filtraciones. |
+| 3 | **C1 · Concurrencia** | Pendiente. | Usar dos clientes independientes y la misma base aislada para escrituras solapadas de firmas y jornadas, incluidas las rutas online/offline pertinentes. Forzar pérdida de respuesta tras el commit; reintentar el mismo UUID y cuerpo y demostrar un único efecto/recibo. El mismo UUID con contenido distinto debe rechazarse. No debe haber pérdida, duplicado ni confirmación prematura; los cambios obsoletos deben producir conflicto visible. |
+| 4 | **D1 · Dispositivos físicos** | Pendiente. | Ejecutar el flujo completo en iPhone/Safari, Android/Chrome e iPad/Safari, registrando modelo y versiones de sistema/navegador. Si se ofrece PWA en iPhone, incluirla instalada. Probar preparación y descarga con red, modo avión, bloqueo/cambio de app/cierre y reapertura, firma en cola, vuelta de conexión, confirmación única, revisión de supervisor, caducidad/desvinculación y cuota insuficiente sin falsa confirmación. |
 
-- Aplicar la migración en un entorno de pruebas y probar con una cuenta de encargado real. No se ha cambiado la base de producción ni se ha desplegado esta rama.
-- Probar suspensión/cierre por el sistema, llamadas, WhatsApp, reinicio del móvil y almacenamiento escaso en iPhone/Safari, PWA iOS, Android/Chrome e iPad. Chromium emulado no acredita esos dispositivos.
-- Validar de extremo a extremo los nuevos botones de descarga de documentos operativos, la preparación de jornadas, los borradores de trazo y la descarga de actas contra el backend real.
-- Completar prueba simultánea de dos dispositivos y de caída de red después del commit del servidor. Los recibos y bloqueos tienen pruebas locales, pero no se ha reproducido todavía ese flujo completo en dos dispositivos reales.
-- El nuevo circuito de solicitudes versionadas cubre documentos obligatorios/importados y operativos presentes en `foreman_mandatory_documents`. Las jornadas históricas y los documentos adicionales de `foreman_documents` mantienen sus circuitos existentes; no se ha unificado su rectificación versionada con este nuevo circuito.
-- No se ha creado una descarga masiva del histórico ni una eliminación administrativa definitiva. La retirada operativa conserva originales.
-- La apertura sin red exige haber cargado previamente la PWA y el visor. El navegador puede retirar almacenamiento bajo presión; el guardado local no equivale a copia de seguridad del servidor.
-- Los conflictos bloqueados requieren revisión: no hay resolución automática ni borrado de firmas pendientes con envío incierto.
+## Dependencias
 
-## Migración e integración
+Orden operativo: **M1 → P1 → C1 y D1**.
 
-Archivo: `supabase/migrations/20261020155724_foreman_offline_signatures.sql`.
+M1 prepara la base aislada y su cadena real; P1 verifica los roles y permisos que usarán los flujos posteriores. C1 y D1 dependen de esa instancia y de permisos comprobados, pero son independientes entre sí y pueden ejecutarse en paralelo. Si una corrección cambia SQL, permisos, código o la base de integración, se repiten los controles afectados y la CI de la nueva revisión.
 
-Es aditiva. Crea almacén privado de recibos, funciones de snapshot/sincronización y solicitudes con RLS. Mueve las implementaciones heredadas de firma/guardado a un esquema privado y conserva sus nombres públicos mediante envoltorios que bloquean las filas antes de delegar. Revisar y aplicar primero en pruebas, con copia de seguridad y un encargado autorizado; comprobar que los permisos directos al esquema privado siguen revocados.
+## Criterio exacto de fusión
 
-No añadir claves de servicio al frontend. No registrar firmas, PDF, tokens ni cuerpos completos de las operaciones. La cola no utiliza sondeo periódico y las descargas masivas son explícitas y secuenciales. Los recibos deben mantenerse mientras puedan llegar reintentos; no purgarlos sin definir antes la retención de operaciones offline.
+La decisión será **NO-GO** mientras cualquiera de M1, P1, C1 o D1 esté pendiente, parcial, sin evidencia reproducible o ejecutado sobre una revisión distinta de la candidata final.
 
-Esta entrega debe permanecer en borrador hasta superar la CI y la validación de integración indicada. No afirma cubrir íntegramente todos los criterios del prompt maestro ni estar publicada.
+Solo se podrá pasar el PR a “Ready for review” y considerar su fusión cuando se cumplan conjuntamente estas condiciones:
+
+1. M1, P1, C1 y D1 constan como **PASS** en esta matriz con fecha, SHA del código y de `main`, entorno, roles o dispositivos, resultado y evidencia reproducible. Los datos deben ser sintéticos y la evidencia debe omitir tokens, firmas, PDF y cuerpos privados.
+2. La CI obligatoria está verde en la revisión candidata exacta integrada con la versión actual de `main`; el PR sigue abierto y GitHub lo informa fusionable. Si `main` avanza o cambia código, SQL, permisos o entorno, se vuelve a validar lo afectado y se comprueba de nuevo la CI.
+3. Una persona revisora autorizada para producción registra una aprobación formal `APPROVE`; no quedan solicitudes de cambios ni hilos bloqueantes sin resolver y se satisfacen las reglas de protección de rama aplicables.
+4. La persona responsable toma entonces la decisión manual de fusionar. Este criterio no autoriza fusión automática ni despliegue automático; la publicación requiere su propio paso de release autorizado.
+
+Hasta cumplir los cuatro puntos, el PR permanece abierto y en borrador. `mergeable: true` y una CI verde, por sí solos, no cambian el NO-GO.
+
+## Alcance y protección de datos
+
+El circuito de solicitudes de rectificación/sustitución/anulación/retirada cubre documentos obligatorios de `foreman_mandatory_documents). La rectificación versionada de jornadas históricas y documentos adicionales de `foreman_documents` no se unifica en este cambio. El almacenamiento local no es una copia de seguridad del servidor y el navegador puede retirar datos bajo presión de almacenamiento. No registrar ni adjuntar tokens, firmas, PDF ni payloads privados.
+
+La matriz actualiza el estado de validación; no modifica el código funcional ni la base de datos de producción.
