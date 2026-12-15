@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { equipmentType, equipmentUnits } from './inventoryEquipmentTypes';
 import type {
   InventoryPark, InventoryParkShare, InventoryItem, InventoryMovement,
   InventoryMaintenance, InventoryDocument,
@@ -16,18 +17,21 @@ type Snapshot = {
 };
 const blue: [number,number,number] = [0,84,142];
 const fmt = (value?: string | null) => value ? new Date(value).toLocaleString('es-ES') : '-';
-const str = (value: unknown) => value == null || value === '' ? '-' : String(value);
+const str = (value: unknown): string => value == null || value === '' ? '-' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const isActive = (item: InventoryItem) => item.activo && item.estado !== 'Baja';
+const units = (list: InventoryItem[]) => list.reduce((sum, item) => sum + equipmentUnits(item.cantidad), 0);
 const safe = (s: string) => s.replace(/[^a-z0-9_-]+/gi, '_').slice(0,60);
 
-export async function exportInventoryParkFullPdf(park: InventoryPark, snapshot: Snapshot) {
+export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapshot) {
   const pdf = new jsPDF({ compress: true, unit: 'mm', format: 'a4' });
   const title = 'Informe general del parque de herramientas y maquinaria';
   const subtitle = `${park.zona} · ${park.nombre}`;
   const pageHeader = () => renderInstitutionalReportHeader(pdf,title,subtitle,{subtitle:'DESARROLLO LOCAL · GESTIÓN DE FONDOS PROFEA'});
   pageHeader();
-  let y = 39;
+  let y = 45;
+  const newPage = () => { pdf.addPage(); pageHeader(); y = 45; };
   const section = (name: string) => {
-    if(y>250){pdf.addPage();pageHeader();y=39;}
+    if(y>250)newPage();
     y=renderInstitutionalSectionTitle(pdf,name,y,{x:14,width:182});
   };
   const table = (head: string[], body: (string|number)[][], sizes?: Record<number,{cellWidth:number}>) => {
@@ -40,44 +44,99 @@ export async function exportInventoryParkFullPdf(park: InventoryPark, snapshot: 
       headStyles:{fillColor:blue,textColor:255,fontStyle:'bold'},
       alternateRowStyles:{fillColor:[241,247,252]},
       columnStyles:sizes,
-      margin:{top:39,left:14,right:14,bottom:18},
+      margin:{top:45,left:14,right:14,bottom:19},
+      rowPageBreak:'avoid',
+      showHead:'everyPage',
       didDrawPage:(data)=>{if(data.pageNumber>1)pageHeader();},
     });
     y=((pdf as any).lastAutoTable?.finalY||y+15)+7;
   };
 
+  // Page 1 (and continuation pages if necessary): quantities, not record counts.
+  const active = snapshot.items.filter(isActive);
+  const inactive = snapshot.items.filter(i => !isActive(i));
+  const counts = new Map<string, { active: number; inactive: number }>();
+  for (const item of snapshot.items) {
+    const type = equipmentType(item.nombre);
+    const count = counts.get(type) || { active: 0, inactive: 0 };
+    if (isActive(item)) count.active += equipmentUnits(item.cantidad);
+    else count.inactive += equipmentUnits(item.cantidad);
+    counts.set(type, count);
+  }
+  const totals = Array.from(counts.entries()).sort(([a],[b]) => a.localeCompare(b,'es'));
+  section('1. Resumen de unidades por tipo de equipo');
+  pdf.setFont('helvetica','normal');
   pdf.setFontSize(9);
   pdf.setTextColor(50,65,82);
-  pdf.text(`Exportado: ${fmt(snapshot.exportedAt)} · Informe elaborado con datos del parque autorizados para el usuario`,14,y);
-  y+=7;
-  section('1. Identificación y responsables del parque');
+  pdf.text('Fecha de corte: ' + fmt(snapshot.exportedAt),14,y);
+  y+=6;
+  pdf.setFont('helvetica','bold');
+  pdf.text('TOTAL ACTIVO: ' + units(active) + ' unidades   |   Tipos activos: ' + totals.filter(([, count])=>count.active>0).length + '   |   Bajas: ' + units(inactive) + ' unidades',14,y,{maxWidth:182});
+  y+=8;
+  table(['Tipo de herramienta o maquinaria','Activas (ud.)','Bajas (ud.)','Total (ud.)'],[
+    ...totals.map(([type,count])=>[type,count.active,count.inactive,count.active+count.inactive]),
+    ['TOTAL GENERAL',units(active),units(inactive),units(snapshot.items)],
+  ],{0:{cellWidth:107},1:{cellWidth:25},2:{cellWidth:25},3:{cellWidth:25}});
+  if(y>258)newPage();
+  pdf.setFont('helvetica','normal');
+  pdf.setFontSize(8);
+  pdf.setTextColor(60,72,88);
+  pdf.text('Las cantidades incluyen las unidades de cada lote. Las bajas se separan del inventario activo.',14,y,{maxWidth:182});
+
+  // The detailed inventory always begins on a fresh page after the summary.
+  newPage();
+  section('2. Inventario detallado · todas las herramientas y máquinas');
+  const sortedItems=snapshot.items.slice().sort((a,b)=>
+    Number(isActive(b))-Number(isActive(a)) ||
+    equipmentType(a.nombre).localeCompare(equipmentType(b.nombre),'es') ||
+    a.codigo.localeCompare(b.codigo,'es',{numeric:true}) || a.id.localeCompare(b.id));
+  const names=new Map(snapshot.items.map(i=>[i.id,[i.codigo,i.nombre].filter(Boolean).join(' · ')]));
+  const shareNames=new Map(snapshot.shares.filter(s=>s.userId).map(s=>[s.userId!,s.displayName]));
+  const field=(label:string,value:unknown)=>label+': '+str(value);
+  table(['Identificación','Datos técnicos','Situación y asignación','Observaciones y detalles'],sortedItems.map(i=>[
+    [
+      i.nombre + (isActive(i)?'':' (BAJA)'),
+      field('Código',i.codigo),
+      field('Tipo',equipmentType(i.nombre)),
+      field('Categoría',i.categoria),
+      field('Cantidad (ud.)',equipmentUnits(i.cantidad)),
+      field('Gestión',i.tipoGestion==='lote'?'Lote':'Individual'),
+    ].join('\n'),
+    [
+      field('Marca',i.marca),
+      field('Modelo',i.modelo),
+      field('Nº de serie',i.numeroSerie),
+      field('Matrícula',i.matricula),
+    ].join('\n'),
+    [
+      field('Estado',i.estado),
+      field('Activo',isActive(i)?'Sí':'No'),
+      field('Ubicación',i.ubicacionActual),
+      field('Obra (referencia)',i.obraActualId),
+      field('Responsable de uso',i.responsableActual ? shareNames.get(i.responsableActual) || i.responsableActual : null),
+      field('Supervisor',i.supervisorResponsableNombre || (i.supervisorResponsableId ? shareNames.get(i.supervisorResponsableId) || i.supervisorResponsableId : null)),
+      field('Alta',fmt(i.createdAt)),
+      field('Actualización',fmt(i.updatedAt)),
+    ].join('\n'),
+    [
+      field('Observaciones',i.observaciones),
+      ...Object.entries(i.detalles || {}).map(([key,value])=>field(key,value)),
+    ].join('\n'),
+  ]),{0:{cellWidth:47},1:{cellWidth:35},2:{cellWidth:53},3:{cellWidth:47}});
+
+  newPage();
+  section('3. Identificación del parque');
   table(['Dato','Información'],[
     ['Zona',park.zona],['Parque',park.nombre],['Descripción',str(park.descripcion)],
     ['Coordinación del parque',str(park.coordinatorEmail)],
     ['Titularidad del acceso',park.isOwned===false?'Parque compartido':'Parque propio'],
+    ['Registros activos',active.length],['Registros de baja',inactive.length],
+    ['Movimientos',snapshot.movements.length],['Mantenimientos',snapshot.maintenance.length],['Documentos',snapshot.documents.length],
   ],{0:{cellWidth:55}});
-  section('2. Supervisores y personas con acceso');
+  section('4. Supervisores y personas con acceso');
   table(['Nombre','Rol','Acceso','Titular'],snapshot.shares.map(s=>[
     s.displayName,s.role,s.status==='accepted'?'Aceptado':'Pendiente',s.isOwner?'Sí':'No',
   ]));
-  section('3. Resumen cuantitativo');
-  const active=snapshot.items.filter(i=>i.activo);
-  const units=(list:InventoryItem[])=>list.reduce((sum,i)=>sum+Math.max(1,Number(i.cantidad||1)),0);
-  table(['Indicador','Registros / unidades'],[
-    ['Equipos en inventario',`${snapshot.items.length} registros · ${units(snapshot.items)} unidades`],
-    ['Equipos activos',`${active.length} registros · ${units(active)} unidades`],
-    ['Equipos dados de baja',String(snapshot.items.filter(i=>!i.activo).length)],
-    ['Movimientos registrados',String(snapshot.movements.length)],
-    ['Mantenimientos registrados',String(snapshot.maintenance.length)],
-    ['Documentos registrados',String(snapshot.documents.length)],
-  ]);
-  section('4. Inventario completo · activos y bajas');
-  const sortedItems=snapshot.items.slice().sort((a,b)=>a.codigo.localeCompare(b.codigo,'es'));
-  const names=new Map(snapshot.items.map(i=>[i.id,`${i.codigo} · ${i.nombre}`]));
-  table(['Código y equipo','Categoría','Estado','Cantidad','Ubicación','Supervisor'],sortedItems.map(i=>[
-    `${i.codigo} · ${i.nombre}${i.activo?'':' (BAJA)'}`,i.categoria,i.estado,str(i.cantidad),i.ubicacionActual,str(i.supervisorResponsableNombre),
-  ]),{0:{cellWidth:43},1:{cellWidth:25},2:{cellWidth:25},3:{cellWidth:15},4:{cellWidth:44},5:{cellWidth:30}});
-
   section('5. Histórico de movimientos y cambios de estado registrados');
   table(['Fecha','Equipo','Movimiento','Origen / destino','Responsable'],snapshot.movements.slice().sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).map(m=>[
     fmt(m.createdAt),names.get(m.itemId)||m.itemId,m.tipo,
@@ -94,7 +153,7 @@ export async function exportInventoryParkFullPdf(park: InventoryPark, snapshot: 
     names.get(d.itemId)||d.itemId,d.documentType,d.fileName,str(d.issueDate),str(d.expiryDate),
   ]));
 
-  if(y>248){pdf.addPage();pageHeader();y=39;}
+  if(y>248)newPage();
   section('8. Alcance y advertencias de trazabilidad');
   pdf.setFontSize(8);
   pdf.setTextColor(60,72,88);
@@ -103,6 +162,11 @@ export async function exportInventoryParkFullPdf(park: InventoryPark, snapshot: 
   pdf.text(lines,14,y);
   applyInstitutionalPdfStandard(pdf);
   applyPdfCopyrightStamp(pdf);
+  return pdf;
+}
+
+export async function exportInventoryParkFullPdf(park: InventoryPark, snapshot: Snapshot) {
+  const pdf = buildInventoryParkFullPdf(park, snapshot);
   const filename=`PARQUE_COMPLETO_${safe(park.zona)}_${snapshot.exportedAt.slice(0,10)}.pdf`;
   pdf.save(filename);
   return filename;
