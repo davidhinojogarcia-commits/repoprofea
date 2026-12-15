@@ -1,3 +1,4 @@
+import { equipmentNameKey, equipmentType, equipmentUnits } from './inventoryEquipmentTypes';
 import { reportOperationalError } from './operationalLog';
 import { InventoryItem, saveInventoryItem } from '../services/inventoryService';
 
@@ -11,19 +12,22 @@ const normalize = (value: unknown) =>
     .replace(/[^a-zA-Z0-9]/g, '')
     .toUpperCase();
 
-export const inventoryIdentityKey = (item: Partial<InventoryItem>) => {
-  const matricula = normalize(item.matricula);
-  if (matricula) return `MATRICULA:${matricula}`;
-  const serie = normalize(item.numeroSerie);
-  if (serie) return `SERIE:${serie}`;
-  const codigo = normalize(item.codigo);
-  if (codigo) return `CODIGO:${codigo}`;
-  const signature = [item.nombre, item.marca, item.modelo, item.categoria]
-    .map(normalize)
-    .filter(Boolean)
-    .join('|');
-  return signature ? `FIRMA:${signature}` : '';
-};
+const strongKeys = (item: Partial<InventoryItem>) => [
+  ['MATRICULA', normalize(item.matricula)],
+  ['SERIE', normalize(item.numeroSerie)],
+  ['CODIGO', normalize(item.codigo)],
+].filter(([, value]) => value).map(([field, value]) => field + ':' + value);
+
+const signature = (item: Partial<InventoryItem>, baseLocation = '') =>
+  [equipmentNameKey(item.nombre), normalize(item.marca), normalize(item.modelo),
+    normalize(item.ubicacionActual || baseLocation)].join('|');
+
+export const inventoryIdentityKey = (item: Partial<InventoryItem>) =>
+  strongKeys(item)[0] || 'FIRMA:' + signature(item);
+
+const conflicts = (a: Partial<InventoryItem>, b: Partial<InventoryItem>) =>
+  (['matricula', 'numeroSerie', 'codigo'] as const).some(field =>
+    normalize(a[field]) && normalize(b[field]) && normalize(a[field]) !== normalize(b[field]));
 
 const readFileAsDataUrl = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -75,7 +79,7 @@ export const analyzeInventoryExcel = async (file: File): Promise<ImportedInvento
       modelo: String(item.modelo || '').trim(),
       numeroSerie: String(item.numeroSerie || '').trim(),
       matricula: String(item.matricula || '').trim(),
-      cantidad: Math.max(1, Number(item.cantidad || 1)),
+      cantidad: equipmentUnits(item.cantidad),
       tipoGestion: item.tipoGestion === 'lote' ? 'lote' : 'individual',
       estado: validStates.has(String(item.estado || '')) ? String(item.estado) : 'Disponible',
       ubicacionActual: String(item.ubicacionActual || '').trim(),
@@ -85,30 +89,78 @@ export const analyzeInventoryExcel = async (file: File): Promise<ImportedInvento
     }));
 };
 
-export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[]) => {
-  const existingByKey = new Map<string, InventoryItem>();
-  existingItems.forEach(item => {
-    const key = inventoryIdentityKey(item);
-    if (key) existingByKey.set(key, item);
-  });
+export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[], baseLocation = '') => {
+  const groups = new Map<string, ImportedInventoryItem[]>();
+  const identified: ImportedInventoryItem[] = [];
+  const blockedKeys = new Set<string>();
+  const reviewRows: ImportedInventoryItem[] = [];
+  let duplicates = 0;
+  for (const raw of detected) {
+    const canonical = equipmentType(raw.nombre);
+    const nombre = equipmentNameKey(raw.nombre) === equipmentNameKey(canonical) && /^[A-ZÁÉÍÓÚÑ]/.test(canonical) ? canonical : raw.nombre;
+    const item = { ...raw, nombre, detalles: nombre !== raw.nombre ? { ...raw.detalles, 'Nombre original Excel': raw.nombre } : raw.detalles,
+      cantidad: equipmentUnits(raw.cantidad) };
+    if (strongKeys(item).length) {
+      const keys = strongKeys(item);
+      const matches = identified.filter(previous => strongKeys(previous).some(k => keys.includes(k)));
+      if (keys.some(key => blockedKeys.has(key))) { reviewRows.push(item); keys.forEach(key => blockedKeys.add(key)); continue; }
+      if (matches.length > 1 || matches.some(previous => conflicts(previous, item) || previous.cantidad !== item.cantidad)) {
+        for (const previous of matches) { identified.splice(identified.indexOf(previous), 1); reviewRows.push(previous); strongKeys(previous).forEach(key => blockedKeys.add(key)); }
+        keys.forEach(key => blockedKeys.add(key)); reviewRows.push(item); continue;
+      }
+      if (matches.length === 1) {
+        const previous = matches[0];
+        Object.assign(previous, Object.fromEntries(Object.entries(item).filter(([, v]) => v !== '' && v != null)));
+        duplicates++;
+      } else identified.push(item);
+    } else {
+      const key = signature(item, baseLocation);
+      const group = groups.get(key) || [];
+      group.push(item); groups.set(key, group);
+    }
+  }
 
-  const unique = new Map<string, ImportedInventoryItem>();
-  detected.forEach((item, index) => {
-    const key = inventoryIdentityKey(item) || `NUEVO:${index}:${normalize(item.nombre)}`;
-    const previous = unique.get(key);
-    unique.set(key, previous ? { ...previous, ...item, detalles: { ...(previous.detalles || {}), ...(item.detalles || {}) } } : item);
-  });
+  const candidates = identified.filter(item => { if (!strongKeys(item).some(key => blockedKeys.has(key))) return true; reviewRows.push(item); return false; });
+  for (const group of groups.values()) {
+    // Identical unidentified rows in different sheets could be repeated stock lists.
+    const sheets = new Set(group.map(item => String(item.detalles?.['Hoja origen'] || '')));
+    if (sheets.size > 1) { reviewRows.push(...group); continue; }
+    const cantidad = group.reduce((sum, item) => sum + equipmentUnits(item.cantidad), 0);
+    if (new Set(group.map(item => item.estado)).size > 1) { reviewRows.push(...group); continue; }
+    candidates.push({ ...group[0], cantidad, tipoGestion: cantidad > 1 ? 'lote' : group[0].tipoGestion,
+      detalles: { ...group[0].detalles, 'Filas origen': group.map(item => item.detalles?.['Fila origen']).filter(Boolean).join(', ') } });
+  }
 
-  const rows: InventoryImportPlanRow[] = Array.from(unique.entries()).map(([key, imported]) => ({
-    key,
-    imported,
-    existing: existingByKey.get(key),
-  }));
-  return {
-    rows,
-    creates: rows.filter(row => !row.existing).length,
-    updates: rows.filter(row => Boolean(row.existing)).length,
-  };
+  const rows: InventoryImportPlanRow[] = [];
+  const used = new Set<string>();
+  for (const imported of candidates) {
+    const keys = strongKeys(imported);
+    const exact = existingItems.filter(item => strongKeys(item).some(k => keys.includes(k)));
+    const similar = existingItems.filter(item => signature(item, baseLocation) === signature(imported, baseLocation));
+    const matches = exact.length ? exact : keys.length ? similar.filter(item => !strongKeys(item).length) : similar;
+    if (matches.length > 1 || matches.some(item => !item.activo || item.estado === 'Baja' || conflicts(item, imported) || used.has(item.id))) {
+      reviewRows.push(imported); continue;
+    }
+    const existing = matches[0];
+    const sameNameModel = (item: Partial<InventoryItem>) =>
+      equipmentNameKey(item.nombre) === equipmentNameKey(imported.nombre) &&
+      normalize(item.marca) === normalize(imported.marca) && normalize(item.modelo) === normalize(imported.modelo);
+    if (!existing && !keys.length && !imported.ubicacionActual && existingItems.some(sameNameModel)) {
+      reviewRows.push(imported); continue;
+    }
+    // An unidentified row cannot safely overwrite a separately tracked individual.
+    if (existing && (!keys.length && strongKeys(existing).length || !exact.length && keys.length)) {
+      reviewRows.push(imported); continue;
+    }
+    // Never assume a partial import is evidence that units have disappeared.
+    if (existing && !keys.length && existing.cantidad > equipmentUnits(imported.cantidad)) {
+      reviewRows.push(imported); continue;
+    }
+    if (existing) used.add(existing.id);
+    rows.push({ key: inventoryIdentityKey(imported), imported, existing });
+  }
+  return { rows, creates: rows.filter(row => !row.existing).length,
+    updates: rows.filter(row => Boolean(row.existing)).length, review: reviewRows.length, reviewRows, duplicates };
 };
 
 const mergeItem = (existing: InventoryItem | undefined, imported: ImportedInventoryItem, baseLocation: string) => ({
@@ -123,13 +175,13 @@ const mergeItem = (existing: InventoryItem | undefined, imported: ImportedInvent
   matricula: imported.matricula || existing?.matricula || null,
   cantidad: Math.max(1, Number(imported.cantidad || existing?.cantidad || 1)),
   tipoGestion: imported.tipoGestion === 'lote' ? 'lote' as const : (existing?.tipoGestion || 'individual' as const),
-  estado: imported.estado || existing?.estado || 'Disponible',
-  ubicacionActual: imported.ubicacionActual || existing?.ubicacionActual || baseLocation,
+  estado: existing?.estado || imported.estado || 'Disponible',
+  ubicacionActual: existing?.ubicacionActual || imported.ubicacionActual || baseLocation,
   obraActualId: existing?.obraActualId || null,
   responsableActual: existing?.responsableActual || null,
   detalles: { ...(existing?.detalles || {}), ...((imported.detalles as Record<string, unknown>) || {}) },
   observaciones: imported.observaciones || existing?.observaciones || null,
-  activo: true,
+  activo: existing?.activo ?? imported.estado !== 'Baja',
 });
 
 export const applyInventoryImportPlan = async (parkId: string, baseLocation: string, rows: InventoryImportPlanRow[]) => {

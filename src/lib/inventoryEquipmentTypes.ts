@@ -1,0 +1,73 @@
+// Deterministic catalogue: classify independently of the equipment identity.
+export const normalizeEquipmentText = (value: unknown) => String(value ?? '')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+
+const types: [string, RegExp][] = [
+  ['Hormigonera', /^(?:horm|hormig|hormigoneras?|mezcladoras? de hormigon)\b/],
+  ['Martillo eléctrico', /^(?:mart(?:illo)?s? (?:elec(?:trico)?s?|electricos?|demo(?:ledor)?(?:es)?|percutor(?:es)?)|picadoras? electricas?|martillos? demoledores?)\b/],
+  ['Martillo neumático', /^mart(?:illo)?s? neum(?:atico)?s?\b/],
+  ['Martillo', /^martillos?\b/],
+  ['Amoladora / radial', /^(?:rad(?:ial)?(?:es)?|amol(?:adora)?s?|esmeriladoras?)\b/],
+  ['Taladro', /^(?:taladros?|talad|tal)\b/],
+  ['Atornillador', /^(?:atornilladores?|atornillador|atorn)\b/],
+  ['Generador', /^(?:generadores?|generador|grupo(?:s)? electrogenos?|gen)\b/],
+  ['Compresor', /^(?:compresores?|compresor|compres)\b/],
+  ['Vibrador de hormigón', /^(?:vibradores?|vibrador|vibr)\b/],
+  ['Bandeja vibrante', /^(?:bandejas? vibrantes?|placas? vibrantes?|compactadoras? de placa)\b/],
+  ['Pisón compactador', /^(?:pison(?:es)?|rana(?:s)? compactadora(?:s)?)\b/],
+  ['Dúmper', /^(?:dumpers?|dumper|dumpe?r)\b/],
+  ['Retroexcavadora', /^(?:retroexcavadoras?|retro)\b/],
+  ['Excavadora', /^excavadoras?\b/],
+  ['Miniexcavadora', /^(?:miniexcavadoras?|mini excavadoras?)\b/],
+  ['Carretilla elevadora', /^(?:carretillas? elevadoras?|toros? mecanicos?)\b/],
+  ['Carretilla', /^carretillas?\b/],
+  ['Motosierra', /^motosierras?\b/],
+  ['Desbrozadora', /^(?:desbrozadoras?|desbroz)\b/],
+  ['Sierra circular', /^sierras? circulares?\b/],
+  ['Sierra de calar', /^sierras? de calar\b/],
+  ['Cortadora de pavimento', /^(?:cortadoras? de pavimento|cortadoras? de asfalto)\b/],
+  ['Cortadora de azulejos', /^(?:cortadoras? de azulejos|cortadoras? de ceramica)\b/],
+  ['Soldadora', /^(?:soldadoras?|equipos? de soldadura)\b/],
+  ['Hidrolimpiadora', /^(?:hidrolimpiadoras?|hidrolavadoras?)\b/],
+  ['Bomba de agua', /^(?:bombas? de agua|motobombas?)\b/],
+  ['Camión', /^camion(?:es)?\b/],
+  ['Furgoneta', /^furgon(?:eta)?s?\b/],
+  ['Tractor', /^tractor(?:es)?\b/],
+  ['Pala', /^palas?\b/],
+  ['Pico', /^picos?\b/],
+  ['Azada', /^azadas?\b/],
+  ['Rastrillo', /^rastrillos?\b/],
+  ['Llave', /^llaves?\b/],
+  ['Destornillador', /^destornillador(?:es)?\b/],
+  ['Alicate', /^alicates?\b/],
+  ['Nivel', /^nivel(?:es)?\b/],
+  ['Escalera', /^escaleras?\b/],
+  ['Andamio', /^andamios?\b/],
+  ['Puntal', /^puntal(?:es)?\b/],
+];
+export const equipmentType = (name: unknown): string => {
+  const clean = normalizeEquipmentText(name);
+  return types.find(([, pattern]) => pattern.test(clean))?.[0] || clean || 'Sin identificar';
+};
+// For matching, preserve trailing specifications, not just the broad family.
+export const equipmentNameKey = (name: unknown): string => {
+  const clean = normalizeEquipmentText(name);
+  if (types.some(([label]) => normalizeEquipmentText(label) === clean)) return clean;
+  const match = types.find(([, pattern]) => pattern.test(clean));
+  return match ? normalizeEquipmentText(match[0]) + clean.replace(match[1], '') : clean;
+};
+export const equipmentUnits = (value: unknown): number => {
+  const n = Number(value ?? 1);
+  return Number.isSafeInteger(n) && n > 0 ? n : 1;
+};
+export const summarizeEquipment = (items: readonly { nombre: string; cantidad: number; activo: boolean; estado: string }[]) => {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (!item.activo || item.estado === 'Baja') continue;
+    const type = equipmentType(item.nombre);
+    counts.set(type, (counts.get(type) || 0) + equipmentUnits(item.cantidad));
+  }
+  return Array.from(counts, ([type, quantity]) => ({ type, quantity }))
+    .sort((a, b) => b.quantity - a.quantity || a.type.localeCompare(b.type, 'es'));
+};
