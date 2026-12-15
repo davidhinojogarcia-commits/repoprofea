@@ -37,7 +37,7 @@ import QRCode from 'qrcode';
 import { PageHeader } from './ui/PageHeader';
 import { exportInventoryStatusPdf } from '../src/lib/inventoryPdf';
 import { equipmentUnits, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
-import { analyzeInventoryExcel, applyInventoryImportPlan, buildInventoryImportPlan, resolveInventoryReview, type InventoryReviewDecision, type ImportedInventoryItem } from '../src/lib/inventoryExcelImport';
+import { analyzeInventoryExcel, applyInventoryImportPlan, buildAutomaticInventoryImportPlan, buildInventoryImportPlan, resolveInventoryReview, type InventoryReviewDecision, type ImportedInventoryItem } from '../src/lib/inventoryExcelImport';
 import {
   INVENTORY_ZONES,
   MACHINE_DOCUMENT_TYPES,
@@ -328,9 +328,11 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
       const detected=await analyzeInventoryExcel(file);
       if(!detected.length)throw new Error('No se reconocieron filas en el Excel.');
       const existing=await listInventoryItems(park.id);
-      const plan=buildInventoryImportPlan(detected,existing,baseLocation);
-      setReviewDecisions({});setAcceptedDifferences([]);setSavedReview({});
-      setImportDraft({parkId:park.id,plan,existing});
+      const plan=buildAutomaticInventoryImportPlan(detected,existing,baseLocation);
+      const result=await applyInventoryImportPlan(park.id,baseLocation,plan.rows);
+      await reload(park.id);
+      setExcelReview(plan.notices);
+      setExcelImportNotice((result.failed?'Importación parcial: ':'Importación completada: ')+result.created+' fichas nuevas · '+result.updated+' actualizadas · '+result.failed+' errores. '+(plan.notices.length?'Se conservan los datos originales de las incidencias; consulta el informe informativo.':''));
     } catch(error:any){setExcelImportNotice(error?.message||'No se pudo analizar el Excel.');}
     finally{importRequest.current=false;setExcelImportBusy(false);if(excelImportRef.current)excelImportRef.current.value='';}
   };
@@ -639,7 +641,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
         <div className="font-black text-sm">Carga masiva de herramientas y maquinaria</div>
         <div className="text-xs text-slate-500 mt-1">Reconoce automáticamente los datos del Excel, crea equipos nuevos y actualiza coincidencias sin duplicarlas.</div>
         {excelImportNotice && <div className="mt-2 text-xs font-semibold text-blue-700 dark:text-blue-300">{excelImportNotice}</div>}
-        {!!excelReview.length && <details className="mt-2 text-xs"><summary className="cursor-pointer font-bold text-amber-800 dark:text-amber-300">Revisar {excelReview.length} coincidencias dudosas (no importadas)</summary><div className="mt-2 max-h-60 overflow-y-auto space-y-1">{excelReview.map((line, index) => <p key={index} className="break-words text-slate-600 dark:text-slate-300">{line}</p>)}</div></details>}
+        {!!excelReview.length && <details className="mt-2 text-xs"><summary className="cursor-pointer font-bold text-amber-800 dark:text-amber-300">Informe de importación · {excelReview.length} avisos informativos</summary><div className="mt-2 max-h-60 overflow-y-auto space-y-1">{excelReview.map((line, index) => <p key={index} className="break-words text-slate-600 dark:text-slate-300">{line}</p>)}</div></details>}
       </div>
       <div className="shrink-0">
         <input

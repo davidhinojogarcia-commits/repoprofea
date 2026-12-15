@@ -277,3 +277,54 @@ export function resolveInventoryReview(plan:ReturnType<typeof buildInventoryImpo
   }
   return rows;
 }
+
+
+// Automatic mode: preserve every detail row, without requiring a manual decision.
+// Only identical source records or unambiguous identifiers may be merged.
+export function buildAutomaticInventoryImportPlan(detected:ImportedInventoryItem[],existing:InventoryItem[],baseLocation='') {
+  const details=detected.filter(i=>!isInventorySummaryRow(i));
+  const summary=detected.filter(isInventorySummaryRow);
+  const rows:InventoryImportPlanRow[]=[];
+  const notices:string[]=[];
+  const used=new Set<string>();
+  const sourceKey=(i:Partial<InventoryItem>)=>{
+    const d=i.detalles||{};
+    return String(d['Clave origen automática']||'');
+  };
+  const makeKey=(i:ImportedInventoryItem)=>JSON.stringify([i.detalles?.['Hoja origen']||'',i.detalles?.['Fila origen']||'',i.detalles?.['Celdas originales']||'',i.nombre,i.codigo,i.numeroSerie,i.matricula,i.cantidad,i.marca,i.modelo]);
+  const counts=new Map<string,number>();
+  const add=(raw:ImportedInventoryItem)=>{
+    const original=raw.detalles?.['Nombre original Excel'];
+    const nombre=raw.nombre==='Fila sin identificar'?(String(original||'').trim()||'Equipo sin identificar · '+String(raw.detalles?.['Hoja origen']||'Excel')+' · fila '+String(raw.detalles?.['Fila origen']||'?')):raw.nombre;
+    const key=makeKey(raw);
+    const item:ImportedInventoryItem={...raw,nombre,cantidad:equipmentUnits(raw.cantidad),detalles:{...raw.detalles,'Clave origen automática':key}};
+    const keys=strongKeys(item);
+    const exact=existing.filter(i=>!used.has(i.id)&&i.activo&&i.estado!=='Baja'&&sourceKey(i)===key);
+    const identified=keys.length?existing.filter(i=>!used.has(i.id)&&i.activo&&i.estado!=='Baja'&&strongKeys(i).some(k=>keys.includes(k))&&!conflicts(i,item)&&equipmentSummaryType(i)===equipmentSummaryType(item)):[];
+    const target=exact.length===1?exact[0]:identified.length===1?identified[0]:undefined;
+    const repeated=rows.find(r=>sourceKey(r.imported)===key);
+    if(repeated)return;
+    const sameIdentity=rows.find(r=>keys.length&&strongKeys(r.imported).some(k=>keys.includes(k))&&!conflicts(r.imported,item)&&equipmentSummaryType(r.imported)===equipmentSummaryType(item)&&r.imported.cantidad===item.cantidad);
+    if(sameIdentity){
+      sameIdentity.imported.detalles={...sameIdentity.imported.detalles,'Registros originales Excel':[...(Array.isArray(sameIdentity.imported.detalles?.['Registros originales Excel'])?sameIdentity.imported.detalles['Registros originales Excel']:[sameIdentity.imported.detalles||{}]),item.detalles||{}]};
+      return;
+    }
+    if(item.detalles?.['Revisión necesaria'])notices.push(nombre+': '+String(item.detalles['Revisión necesaria']));
+    if(!target&&(identified.length>1||existing.some(i=>keys.some(k=>strongKeys(i).includes(k)))))notices.push(nombre+': identificador coincidente; se conserva como ficha independiente sin sobrescribir.');
+    if(target)used.add(target.id);
+    rows.push({key,imported:item,existing:target});
+    if(item.estado!=='Baja'&&item.activo!==false){const type=equipmentSummaryType(item);counts.set(type,(counts.get(type)||0)+equipmentUnits(item.cantidad));}
+  };
+  details.forEach(add);
+  // A summary is a control total, never additional stock if the detail covers it.
+  const groups=new Map<string,ImportedInventoryItem[]>();
+  for(const item of summary){const t=equipmentSummaryType(item);groups.set(t,[...(groups.get(t)||[]),item]);}
+  for(const [type,group] of groups){
+    const declared=group.reduce((n,i)=>n+equipmentUnits(i.cantidad),0),detail=counts.get(type)||0;
+    if(!detail){group.forEach(add);continue;}
+    if(declared!==detail)notices.push(type+': resumen '+declared+' · detalle '+detail+'; prevalece el detalle.');
+    const first=rows.find(r=>equipmentSummaryType(r.imported)===type);
+    if(first)first.imported.detalles={...first.imported.detalles,'Resumen original Excel':group.map(i=>({...i,detalles:i.detalles||{}}))};
+  }
+  return {rows,notices,creates:rows.filter(r=>!r.existing).length,updates:rows.filter(r=>r.existing).length};
+}
