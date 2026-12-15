@@ -263,7 +263,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
     setFullExportBusy(format);
     try {
       const exportedPark = park;
-      const snapshot = await listInventoryExportSnapshot(exportedPark.id);
+      const snapshot = await listInventoryExportSnapshot(exportedPark.id, { includeMovements: format === 'excel' });
       if (format === 'excel') {
         const { exportInventoryParkExcel } = await import('../src/lib/inventoryExcelExport');
         await exportInventoryParkExcel(exportedPark, snapshot);
