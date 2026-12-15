@@ -57,3 +57,21 @@ assert.equal(equipmentSummaryType({nombre:'Vallas',categoria:'VALLA LEONERA'}),'
 assert.notEqual(equipmentType('Autohormigonera'),equipmentType('Hormigonera'));
 assert.notEqual(equipmentType('Valla de cerramiento'),equipmentType('Valla peatonal'));
 assert.deepEqual(summarizeEquipment([raw('MOTO SIERRA',2),raw('Motosierra gasolina',3)]),[{type:'Motosierra',quantity:5}]);
+
+const summary=(nombre:string,cantidad:number)=>raw(nombre,cantidad,{detalles:{'Hoja origen':'RESUMEN'}});
+const matched=buildInventoryImportPlan([summary('HORM.',18),raw('Hormigonera',10,{codigo:'H1'}),raw('Hormigonera',8,{codigo:'H2'})],[]);
+assert.equal(matched.discrepancies,0);
+assert.equal(matched.rows.length,2);
+assert.equal(matched.rows.reduce((n,r)=>n+(r.imported.cantidad||0),0),18);
+assert.equal(matched.reconciliation[0].declared,18);
+const mismatch=buildInventoryImportPlan([summary('Hormigonera',18),raw('Hormigonera',16)],[]);
+assert.equal(mismatch.discrepancies,1);
+assert.equal(mismatch.reconciliation[0].difference,-2);
+assert.equal(mismatch.review,1);
+const only=buildInventoryImportPlan([summary('Hormigonera',18)],[]);
+assert.equal(only.summaryOnly,true);
+assert.equal(only.rows[0].imported.cantidad,18);
+const missing=buildInventoryImportPlan([summary('Hormigonera',18),summary('Generador',7),raw('Hormigonera',18)],[]);
+assert.equal(missing.reconciliation.find(r=>r.type==='Generador')?.status,'solo resumen');
+assert.equal(missing.rows.length,1);
+console.log('PASS workbook summary reconciliation, no double count, mismatch and summary-only.');

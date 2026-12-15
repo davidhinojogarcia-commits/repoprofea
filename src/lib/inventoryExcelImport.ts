@@ -1,4 +1,4 @@
-import { equipmentNameKey, equipmentType, equipmentUnits } from './inventoryEquipmentTypes';
+import { equipmentNameKey, equipmentType, equipmentUnits, equipmentSummaryType, normalizeEquipmentText } from './inventoryEquipmentTypes';
 import { reportOperationalError } from './operationalLog';
 import { InventoryItem, saveInventoryItem } from '../services/inventoryService';
 
@@ -89,7 +89,49 @@ export const analyzeInventoryExcel = async (file: File): Promise<ImportedInvento
     }));
 };
 
+export const isInventorySummaryRow = (item: ImportedInventoryItem) =>
+  /^(?:resumen|totales|summary|subtotal)(?:\s|$)/.test(normalizeEquipmentText(item.detalles?.['Hoja origen']));
+
 export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[], baseLocation = '') => {
+  const summaryRows = detected.filter(isInventorySummaryRow);
+  const detailRows = detected.filter(item => !isInventorySummaryRow(item));
+  const detailPlan = buildDetailedInventoryImportPlan(detailRows, existingItems, baseLocation);
+  const totals = new Map<string,{type:string;declared:number;detail:number;summaryRows:ImportedInventoryItem[]}>();
+  for (const item of summaryRows) {
+    const type = equipmentSummaryType(item);
+    const entry = totals.get(type) || {type,declared:0,detail:0,summaryRows:[]};
+    entry.declared += equipmentUnits(item.cantidad);
+    entry.summaryRows.push(item);
+    totals.set(type,entry);
+  }
+  // Compare the deduplicated detail in the file, independently of existing database rows.
+  const sourcePlan = buildDetailedInventoryImportPlan(detailRows, [], baseLocation);
+  for (const row of sourcePlan.rows) {
+    if (row.imported.estado === 'Baja' || row.imported.activo === false) continue;
+    const type = equipmentSummaryType(row.imported);
+    const entry = totals.get(type) || {type,declared:0,detail:0,summaryRows:[]};
+    entry.detail += equipmentUnits(row.imported.cantidad);
+    totals.set(type,entry);
+  }
+  const reconciliation = summaryRows.length ? [...totals.values()].sort((a,b)=>a.type.localeCompare(b.type,'es')).map(entry=>({
+    type:entry.type, declared:entry.summaryRows.length?entry.declared:null, detail:entry.detail,
+    difference:entry.summaryRows.length?entry.detail-entry.declared:null,
+    status:!entry.summaryRows.length?'sin resumen':entry.detail===entry.declared?'cuadra':entry.detail===0?'solo resumen':'diferencia',
+  })) : [];
+  // A summary-only workbook may be a valid stock list. Never treat summary rows as
+  // additional stock in a mixed workbook; require review for categories without detail.
+  const summaryOnly = summaryRows.length>0 && detailRows.length===0;
+  const plan = summaryOnly ? buildDetailedInventoryImportPlan(summaryRows, existingItems,baseLocation) : detailPlan;
+  const existingSummary = existingItems.filter(item=>item.activo && item.estado!=='Baja' && isInventorySummaryRow(item));
+  const differences = reconciliation.filter(row=>row.status!=='cuadra');
+  return {...plan, reconciliation, summaryOnly, summaryRowCount:summaryRows.length,
+    existingSummaryCount:existingSummary.length, discrepancies:differences.length,
+    review:plan.review + (!summaryOnly?differences.length:0),
+    reviewRows:plan.reviewRows,
+  };
+};
+
+const buildDetailedInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[], baseLocation = '') => {
   const groups = new Map<string, ImportedInventoryItem[]>();
   const identified: ImportedInventoryItem[] = [];
   const blockedKeys = new Set<string>();
