@@ -1,6 +1,6 @@
 import { reportOperationalError } from '../src/lib/operationalLog.js';
 import * as XLSX from 'xlsx';
-import { equipmentType } from '../src/lib/inventoryEquipmentTypes.js';
+import { equipmentType, recognizeInventoryEquipment, knownEquipmentType } from '../src/lib/inventoryEquipmentTypes.js';
 
 type Row = Record<string, string>;
 
@@ -21,11 +21,11 @@ const FIELD_ALIASES: Record<string, string[]> = {
   nombre: ['nombre','equipo','maquina','maquinaria','herramienta','descripcion','denominacion','articulo','elemento','bien','material','concepto'],
   marca: ['marca','fabricante','manufacturer'],
   modelo: ['modelo','model'],
-  numeroSerie: ['numero serie','n serie','num serie','serie','serial','serial number','numero de serie'],
+  numeroSerie: ['numero serie','n serie','num serie','serie','serial','serial number','numero de serie','n de serie','nº serie','numero fabricacion','n fabricacion'],
   matricula: ['matricula','placa','registration'],
-  cantidad: ['cantidad','cant','unidades','uds','ud','numero unidades','n unidades'],
+  cantidad: ['cantidad','cant','unidades','uds','ud','numero unidades','n unidades','n de unidades','numero de unidades','nº unidades','total unidades','cantidad ud','cantidad uds','unidades disponibles'],
   estado: ['estado','situacion','status','condicion'],
-  ubicacionActual: ['ubicacion','ubicacion actual','localizacion','lugar','almacen','nave','obra','destino','emplazamiento','centro'],
+  ubicacionActual: ['ubicacion','ubicacion actual','localizacion','lugar','almacen','nave','obra','destino','emplazamiento','centro','zona','obra actual'],
   observaciones: ['observaciones','observacion','notas','nota','comentarios','comentario','incidencia','incidencias'],
 };
 
@@ -38,9 +38,6 @@ const canonicalHeader = (value: unknown): string | null => {
   const c = compact(value);
   if (!c) return null;
   if (aliasIndex.has(c)) return aliasIndex.get(c)!;
-  for (const [alias, field] of aliasIndex.entries()) {
-    if (c.length >= 4 && (c.includes(alias) || alias.includes(c))) return field;
-  }
   return null;
 };
 
@@ -126,10 +123,14 @@ const rowToItem = (row: Row, sheetName: string, rowNumber: number) => {
   details['Hoja origen'] = sheetName;
   details['Fila origen'] = String(rowNumber);
 
-  const cantidadRaw = get('cantidad').replace(',', '.');
+  const recognition=recognizeInventoryEquipment(nombre,sheetName,get('categoria'),get('observaciones'));
+  details['Nombre original Excel']=nombre;
+  if(recognition.reason)details['Revisión necesaria']=recognition.reason;
+  nombre=recognition.name;
+  const cantidadRaw = get('cantidad').replace(/(?:\s*(?:ud|uds|unidades)\.?)$/i,'').trim().replace(',', '.');
   const parsedQuantity = Number(cantidadRaw);
   const cantidad = Number.isSafeInteger(parsedQuantity) && parsedQuantity>0 ? parsedQuantity : 1;
-  if(cantidadRaw && (!Number.isSafeInteger(parsedQuantity)||parsedQuantity<=0)) details['Revisión necesaria']='Cantidad original no válida: '+get('cantidad');
+  if(cantidadRaw && (!Number.isSafeInteger(parsedQuantity)||parsedQuantity<=0)) details['Revisión necesaria']=[details['Revisión necesaria'],'Cantidad original no válida: '+get('cantidad')].filter(Boolean).join(' · ');
 
   return {
     codigo: get('codigo'),
@@ -149,6 +150,7 @@ const rowToItem = (row: Row, sheetName: string, rowNumber: number) => {
 };
 
 const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
+  const origin=XLSX.utils.decode_range(sheet['!ref']||'A1').s.r;
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     raw: false,
@@ -162,7 +164,12 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
 
   if (headerRow >= 0) {
     const rawHeaders = (rows[headerRow] || []).map((v, idx) => cleanCell(v) || `Columna ${idx + 1}`);
-    const headers = rawHeaders.map((header, idx) => canonicalHeader(header) || header || `Columna ${idx + 1}`);
+    const usedHeaders=new Set<string>();
+    const headers=rawHeaders.map((header,idx)=>{
+      const mapped=canonicalHeader(header);
+      if(mapped&&!usedHeaders.has(mapped)){usedHeaders.add(mapped);return mapped;}
+      return 'Campo '+(idx+1)+' · '+header;
+    });
     const lastContext: Record<string, string> = {};
 
     for (let r = headerRow + 1; r < rows.length; r++) {
@@ -180,9 +187,12 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
         else if (lastContext[field]) row[field] = lastContext[field];
       }
 
-      const item = rowToItem(row, sheetName, r + 1);
-      if (item) { item.detalles['Celdas originales']=JSON.stringify(cells); items.push(item); }
-      else items.push({nombre:'Fila sin identificar',categoria:sheetName,cantidad:1,estado:'Disponible',detalles:{'Hoja origen':sheetName,'Fila origen':String(r+1),'Celdas originales':JSON.stringify(cells),'Revisión necesaria':'No se ha identificado el equipo'}});
+      const item = rowToItem(row, sheetName, origin+r+1);
+      const sourceFields=Object.fromEntries(cells.map((value,idx)=>['Excel · '+(rawHeaders[idx]||'Columna '+(idx+1))+' ['+(idx+1)+']',value]).filter(([,value])=>value!==''));
+      const repeatedHeader=cells.filter(v=>canonicalHeader(v)).length>=2 && cells.some(v=>canonicalHeader(v)==='nombre');
+      if(repeatedHeader)continue;
+      if (item) { Object.assign(item.detalles,sourceFields); item.detalles['Celdas originales']=JSON.stringify(cells); items.push(item); }
+      else items.push({nombre:'Fila sin identificar',categoria:sheetName,cantidad:1,estado:'Disponible',detalles:{'Hoja origen':sheetName,'Fila origen':String(origin+r+1),...sourceFields,'Celdas originales':JSON.stringify(cells),'Revisión necesaria':'No se ha identificado el equipo'}});
     }
     return items;
   }
@@ -191,7 +201,7 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
   for (let r = 0; r < rows.length; r++) {
     const cells = (rows[r] || []).map(cleanCell).filter(Boolean);
     if (cells.length === 0 || isNoiseRow(cells)) continue;
-    const probableName = cells.find(v => equipmentType(v) !== norm(v)) || cells.find(v => /[a-záéíóúñ]/i.test(v) && v.length >= 3) || '';
+    const probableName = cells.find(v => knownEquipmentType(v)) || cells.find(v => /[a-záéíóúñ]/i.test(v) && v.length >= 3) || '';
     const possibleQuantities=cells.filter(v=>/^\d+$/.test(v)&&Number(v)>0);
     const suggestedQuantity=possibleQuantities.length===1?Number(possibleQuantities[0]):1;
     const details: Record<string, string> = {};
@@ -209,7 +219,7 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
       estado: 'Disponible',
       ubicacionActual: '',
       observaciones: '',
-      detalles: { ...details, 'Hoja origen': sheetName, 'Fila origen': String(r + 1), 'Celdas originales': JSON.stringify(cells), 'Revisión necesaria':'Hoja sin cabecera fiable: confirma nombre y cantidad' },
+      detalles: { ...details, 'Hoja origen': sheetName, 'Fila origen': String(origin+r+1), 'Celdas originales': JSON.stringify(cells), 'Revisión necesaria':'Hoja sin cabecera fiable: confirma nombre y cantidad' },
     });
   }
   return items;
