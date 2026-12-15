@@ -336,11 +336,25 @@ export async function seedInventoryIfEmpty(parkId: string) {
   }
 }
 
+async function readParkInventoryItems(parkId: string) {
+  const rows: any[] = [];
+  const size = 500;
+  for (let offset = 0; offset <= 100000; offset += size) {
+    const page = await supabase.query('inventory_items', {
+      query: `select=*&park_id=eq.${encodeURIComponent(parkId)}&order=categoria.asc,nombre.asc,codigo.asc,id.asc&limit=${size}&offset=${offset}`,
+    });
+    if (!Array.isArray(page)) throw new Error('No se pudo leer el inventario completo.');
+    rows.push(...page);
+    if (page.length < size) return rows;
+  }
+  throw new Error('El parque supera el límite seguro de lectura.');
+}
+
 export async function listInventoryItems(parkId: string): Promise<InventoryItem[]> {
   const userId=await currentUserId();
   const cacheKey=offlineCacheKey(userId,'inventory-supervisors',parkId);
   const [rows,supervisors]=await Promise.all([
-    supabase.query('inventory_items', { query: `select=*&park_id=eq.${encodeURIComponent(parkId)}&order=categoria.asc,nombre.asc,codigo.asc` }),
+    readParkInventoryItems(parkId),
     offlineNow()?readOfflineCache<any[]>(cacheKey):supabase.rpc('get_inventory_supervisors',{p_park_id:parkId}),
   ]);
   const byItem=new Map<string,{supervisor_id:string;supervisor_name:string}>((supervisors||[]).map((row:any)=>[row.item_id,row]));
