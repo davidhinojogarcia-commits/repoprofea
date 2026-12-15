@@ -37,7 +37,7 @@ import QRCode from 'qrcode';
 import { PageHeader } from './ui/PageHeader';
 import { exportInventoryStatusPdf } from '../src/lib/inventoryPdf';
 import { equipmentUnits, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
-import { analyzeInventoryExcel, applyInventoryImportPlan, buildInventoryImportPlan } from '../src/lib/inventoryExcelImport';
+import { analyzeInventoryExcel, applyInventoryImportPlan, buildInventoryImportPlan, resolveInventoryReview, type InventoryReviewDecision, type ImportedInventoryItem } from '../src/lib/inventoryExcelImport';
 import {
   INVENTORY_ZONES,
   MACHINE_DOCUMENT_TYPES,
@@ -162,6 +162,11 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
   const [excelImportBusy, setExcelImportBusy] = useState(false);
   const [excelImportNotice, setExcelImportNotice] = useState('');
   const [excelReview, setExcelReview] = useState<string[]>([]);
+  const [importDraft,setImportDraft]=useState<{parkId:string;plan:ReturnType<typeof buildInventoryImportPlan>;existing:InventoryItem[]}|null>(null);
+  const [reviewDecisions,setReviewDecisions]=useState<Record<number,InventoryReviewDecision>>({});
+  const [acceptedDifferences,setAcceptedDifferences]=useState<string[]>([]);
+  const [reviewError,setReviewError]=useState('');
+  const importRequest=useRef(false);
   const excelImportRef = useRef<HTMLInputElement>(null);
   const movementUploads = useRef<{ id: string; files: File[]; paths: string[] } | null>(null);
 
@@ -316,51 +321,37 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
   };
 
   const importInventoryExcel = async (file: File) => {
-    if (!park) return;
-    setExcelImportBusy(true);
-    setExcelImportNotice('');
-    setExcelReview([]);
+    if (!park || importRequest.current || importDraft) return;
+    importRequest.current=true;setExcelImportBusy(true);setExcelImportNotice('');setExcelReview([]);setReviewError('');
     try {
-      const detected = await analyzeInventoryExcel(file);
-      if (!detected.length) throw new Error('No se reconocieron máquinas o herramientas en el Excel.');
-      const plan = buildInventoryImportPlan(detected, await listInventoryItems(park.id), baseLocation);
-      const reconciliation = plan.reconciliation || [];
-      const comparison = reconciliation.map(row => row.type + ': Excel ' + (row.declared ?? 'sin total') + ' · Detalle ' + row.detail + ' · ' + (row.status==='cuadra'?'Correcto':row.status==='solo resumen'?'Sin fichas detalladas':row.status==='sin resumen'?'Sin total declarado':'Diferencia '+(row.difference!>0?'+':'')+row.difference));
-      setExcelReview([...comparison,...plan.reviewRows.map(item => [item.nombre,item.codigo,item.detalles?.['Hoja origen'],item.detalles?.['Fila origen'] ? 'fila '+item.detalles['Fila origen'] : '', (item.cantidad || 1)+' ud.'].filter(Boolean).join(' · '))]);
-      if (plan.summaryRowCount && !plan.summaryOnly && (plan.discrepancies || plan.review)) {
-        setExcelImportNotice('Importación bloqueada: '+plan.discrepancies+' diferencias en la comparación del resumen y '+plan.reviewRows.length+' filas pendientes de revisión. No se ha modificado el inventario. Revisa los resultados antes de corregir el Excel.');
-        return;
-      }
-      if (plan.summaryRowCount && plan.existingSummaryCount && !plan.summaryOnly) {
-        setExcelImportNotice('Importación bloqueada: ya existen '+plan.existingSummaryCount+' fichas procedentes de hojas de resumen. Revisa esas fichas antes de importar para no duplicar existencias. No se ha modificado el inventario.');
-        return;
-      }
-      const confirmed = window.confirm(
-        'Se han reconocido ' + detected.length + ' filas de inventario en el Excel.\n\n' +
-        (plan.summaryRowCount ? (plan.summaryOnly ? 'El archivo solo contiene resumen; se importará como existencias por lotes.\n\n' : 'Resumen contrastado: '+plan.reconciliation.length+' tipos comprobados; sus filas no se sumarán al inventario.\n\n') : 'El archivo no contiene hoja de resumen reconocida.\n\n') +
-        '• Nuevos: ' + plan.creates + '\n' +
-        '• Coincidencias que se actualizarán: ' + plan.updates + '\n' +
-        '• Duplicados identificados: ' + plan.duplicates + '\n' +
-        '• Casos omitidos para revisión manual: ' + plan.review + '\n\n' +
-        'Se reconocen abreviaturas y se suman unidades sin identificador dentro de una misma hoja. Las coincidencias dudosas no se modifican.\n\n¿Continuar con la importación?'
-      );
-      if (!confirmed) {
-        setExcelImportNotice('Importación cancelada antes de modificar el inventario.');
-        return;
-      }
-      const result = await applyInventoryImportPlan(park.id, baseLocation, plan.rows);
-      await reload(park.id);
-      setExcelImportNotice(
-        'Importación completada: ' + result.created + ' nuevos · ' + result.updated + ' actualizados' +
-        (result.failed ? ' · ' + result.failed + ' con error' : '') + (plan.review ? ' · ' + plan.review + ' pendientes de revisión manual' : '') + '.'
-      );
-    } catch (error: any) {
-      reportOperationalError('[inventory-excel-import]', error);
-      setExcelImportNotice(error?.message || 'No se pudo importar el inventario desde Excel.');
-    } finally {
-      setExcelImportBusy(false);
-      if (excelImportRef.current) excelImportRef.current.value = '';
-    }
+      const detected=await analyzeInventoryExcel(file);
+      if(!detected.length)throw new Error('No se reconocieron filas en el Excel.');
+      const existing=await listInventoryItems(park.id);
+      const plan=buildInventoryImportPlan(detected,existing,baseLocation);
+      setReviewDecisions({});setAcceptedDifferences([]);
+      setImportDraft({parkId:park.id,plan,existing});
+    } catch(error:any){setExcelImportNotice(error?.message||'No se pudo analizar el Excel.');}
+    finally{importRequest.current=false;setExcelImportBusy(false);if(excelImportRef.current)excelImportRef.current.value='';}
+  };
+  const submitReviewedImport=async()=>{
+    if(!importDraft||!park||park.id!==importDraft.parkId||importRequest.current)return;
+    const draft=importDraft;
+    setReviewError('');
+    try{
+      const decisions=draft.plan.reviewRows.map((_,index)=>reviewDecisions[index]);
+      if(decisions.some(d=>!d))throw new Error('Debes decidir sobre todas las filas dudosas.');
+      const rows=resolveInventoryReview(draft.plan,decisions,draft.existing,acceptedDifferences);
+      if(draft.plan.existingSummaryCount&&!draft.plan.summaryOnly)throw new Error('Existen fichas de resúmenes antiguos. Revísalas en el inventario antes de importar para no duplicar existencias.');
+      if(!navigator.onLine)throw new Error('Se necesita conexión para finalizar la importación.');
+      importRequest.current=true;setExcelImportBusy(true);
+      const current=await listInventoryItems(park.id);
+      const fingerprint=(entries:InventoryItem[])=>JSON.stringify(entries.map(i=>[i.id,i.updatedAt,i.cantidad,i.activo,i.estado]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+      if(fingerprint(current)!==fingerprint(draft.existing))throw new Error('El inventario cambió durante la revisión. Cancela y vuelve a analizar el Excel.');
+      const result=await applyInventoryImportPlan(park.id,baseLocation,rows);
+      setImportDraft(null);await reload(park.id);
+      setExcelImportNotice((result.failed?'Importación parcial: ':'Importación completada: ')+result.created+' nuevas · '+result.updated+' actualizadas · '+result.failed+' errores.');
+    }catch(error:any){setReviewError(error?.message||'No se pudo finalizar.');}
+    finally{importRequest.current=false;setExcelImportBusy(false);}
   };
   const saveParkConfig = async () => {
     if (!park) return;
@@ -663,6 +654,25 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
     {tab === 'documentacion' && park && <DocumentsView park={park} items={activeItems} documents={documents} selectedItem={documentItem} setSelectedItem={setDocumentItem} onReload={() => reload(park.id)} />}
     {tab === 'trazabilidad' && park && <TraceView park={park} shares={parkShares} items={activeItems} selectedId={traceItemId} setSelectedId={setTraceItemId} movements={traceMovements} onEdit={setEditingMovement} onDelete={removeMovement} />}
 
+    {importDraft && <Modal title="Revisión asistida del Excel" onClose={()=>{if(!importRequest.current)setImportDraft(null);}}>
+      <div className="space-y-4">
+        <p className="text-sm">Comprueba los equipos dudosos y las diferencias antes de guardar. Ninguna ficha pendiente se omitirá sin tu decisión.</p>
+        <div className="rounded-xl border p-3 text-sm">Importación propuesta: {importDraft.plan.rows.length} fichas · {importDraft.plan.reviewRows.length} filas pendientes · {importDraft.plan.duplicates} duplicados reconocidos.</div>
+        {importDraft.plan.reconciliation.length>0&&<div className="space-y-2"><h4 className="font-bold">Comparación con el resumen original</h4>{importDraft.plan.reconciliation.map(row=><div key={row.type} className="rounded-xl border p-3 text-sm"><b>{row.type}</b><p>Excel: {row.declared??'Sin total'} · Detalle: {row.detail} · {row.status}</p>{row.status!=='cuadra'&&!importDraft.plan.summaryOnly&&<label className="flex items-start gap-2 mt-2"><input type="checkbox" checked={acceptedDifferences.includes(row.type)} onChange={e=>setAcceptedDifferences(prev=>e.target.checked?[...prev,row.type]:prev.filter(t=>t!==row.type))}/>Confirmo que he revisado esta diferencia y acepto las cantidades del detalle corregido.</label>}</div>)}</div>}
+        {importDraft.plan.reviewRows.map((raw,index)=>{
+          const decision=reviewDecisions[index];
+          const item=decision?.item||raw;
+          const change=(patch:Partial<ImportedInventoryItem>)=>setReviewDecisions(prev=>({...prev,[index]:{action:prev[index]?.action||'new',existingId:prev[index]?.existingId,item:{...(prev[index]?.item||raw),...patch}}}));
+          return <div key={index} className="rounded-xl border p-3 space-y-2"><h4 className="font-bold text-sm">{index+1}. {raw.nombre}</h4><p className="text-xs break-words">{String(raw.detalles?.['Hoja origen']||'')} · fila {String(raw.detalles?.['Fila origen']||raw.detalles?.['Filas origen']||'')} · {String(raw.detalles?.['Revisión necesaria']||'Coincidencia o cantidad dudosa')}</p>
+          {raw.detalles?.['Celdas originales']!=null&&<p className="text-xs break-words text-slate-500">{String(raw.detalles['Celdas originales'])}</p>}
+          <Field label="Decisión"><select className={inputClass} value={decision?.action||''} onChange={e=>{const action=e.target.value as InventoryReviewDecision['action'];setReviewDecisions(prev=>{const next={...prev};if(!action)delete next[index];else next[index]={action,item,existingId:undefined};return next;});}}><option value="">Pendiente de confirmar</option><option value="new">Añadir como equipo nuevo</option><option value="update">Actualizar ficha existente</option><option value="duplicate">Es un duplicado (no sumar)</option><option value="ignore">No es una herramienta</option></select></Field>
+          {decision&&(decision.action==='new'||decision.action==='update')&&<><div className="grid sm:grid-cols-2 gap-2"><Field label="Nombre"><input className={inputClass} value={item.nombre} onChange={e=>change({nombre:e.target.value})}/></Field><Field label="Categoría"><input className={inputClass} value={item.categoria} onChange={e=>change({categoria:e.target.value})}/></Field><Field label="Cantidad"><input type="number" min="1" step="1" className={inputClass} value={item.cantidad??''} onChange={e=>change({cantidad:Number(e.target.value)})}/></Field><Field label="Código"><input className={inputClass} value={item.codigo||''} onChange={e=>change({codigo:e.target.value})}/></Field></div>{decision.action==='update'&&<Field label="Ficha existente"><select className={inputClass} value={decision.existingId||''} onChange={e=>setReviewDecisions(prev=>({...prev,[index]:{...decision,existingId:e.target.value}}))}><option value="">Selecciona equipo</option>{importDraft.existing.filter(i=>i.activo&&i.estado!=='Baja').map(i=><option key={i.id} value={i.id}>{equipmentLabel(i)} · {i.cantidad} ud.</option>)}</select></Field>}</>}
+          </div>;
+        })}
+        {reviewError&&<p role="alert" className="text-sm text-red-700 dark:text-red-300">{reviewError}</p>}
+        <div className="flex flex-wrap justify-end gap-2"><button disabled={excelImportBusy} onClick={()=>setImportDraft(null)} className="rounded-xl border px-4 py-3 text-sm font-bold">Cancelar</button><button disabled={excelImportBusy||Object.keys(reviewDecisions).length!==importDraft.plan.reviewRows.length} onClick={()=>void submitReviewedImport()} className="rounded-xl bg-brand-primary text-white px-4 py-3 text-sm font-bold disabled:opacity-40">{excelImportBusy?'Guardando…':'Confirmar e importar'}</button></div>
+      </div>
+    </Modal>}
     {deleteTarget && <Modal title={deleteTarget.mode==='complete'?'Vaciar inventario completo':'Eliminar equipos definitivamente'} onClose={()=>{if(!deleteRequest.current)setDeleteTarget(null);}}>
       <div className="space-y-4">
         <div className="rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/30 p-3 text-sm text-red-800 dark:text-red-200">

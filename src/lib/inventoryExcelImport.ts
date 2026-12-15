@@ -138,6 +138,7 @@ const buildDetailedInventoryImportPlan = (detected: ImportedInventoryItem[], exi
   const reviewRows: ImportedInventoryItem[] = [];
   let duplicates = 0;
   for (const raw of detected) {
+    if (raw.detalles?.['Revisión necesaria']) { reviewRows.push(raw); continue; }
     const canonical = equipmentType(raw.nombre);
     const nombre = equipmentNameKey(raw.nombre) === equipmentNameKey(canonical) && /^[A-ZÁÉÍÓÚÑ]/.test(canonical) ? canonical : raw.nombre;
     const item = { ...raw, nombre, detalles: nombre !== raw.nombre ? { ...raw.detalles, 'Nombre original Excel': raw.nombre } : raw.detalles,
@@ -248,3 +249,27 @@ export const applyInventoryImportPlan = async (parkId: string, baseLocation: str
   await Promise.all(runners);
   return { created, updated, failed };
 };
+
+export type InventoryReviewDecision = {action:'new'|'update'|'duplicate'|'ignore'; item:ImportedInventoryItem; existingId?:string};
+export function resolveInventoryReview(plan:ReturnType<typeof buildInventoryImportPlan>, decisions:InventoryReviewDecision[], existing:InventoryItem[], acceptedDifferences:string[]) {
+  if(decisions.length!==plan.reviewRows.length) throw new Error('Resuelve todas las filas pendientes.');
+  const unresolved=plan.reconciliation.filter(r=>r.status!=='cuadra'&&!plan.summaryOnly&&!acceptedDifferences.includes(r.type));
+  if(unresolved.length) throw new Error('Confirma todas las diferencias del resumen.');
+  const rows=plan.rows.slice();
+  const used=new Set(rows.map(r=>r.existing?.id).filter(Boolean));
+  for (const decision of decisions) {
+    if(decision.action==='ignore'||decision.action==='duplicate') continue;
+    const item=decision.item;
+    if(!item.nombre.trim()||item.nombre==='Fila sin identificar'||!item.categoria.trim()||!Number.isSafeInteger(item.cantidad)||Number(item.cantidad)<=0) throw new Error('Confirma nombre, categoría y cantidad positiva de cada equipo.');
+    const {['Revisión necesaria']:ignored,...details}=item.detalles||{};
+    const imported={...item,detalles:{...details,'Revisión manual':'Confirmada'},tipoGestion:Number(item.cantidad)>1?'lote' as const:'individual' as const};
+    const target=decision.action==='update'?existing.find(i=>i.id===decision.existingId):undefined;
+    if(decision.action==='update'&&(!target||!target.activo||target.estado==='Baja'||used.has(target.id))) throw new Error('Selecciona una ficha activa que no esté ya asignada a otra fila.');
+    if (target && conflicts(target,imported)) throw new Error('Los identificadores de la ficha seleccionada son incompatibles.');
+    const keys=strongKeys(imported);
+    if(existing.some(i=>i.id!==target?.id&&strongKeys(i).some(k=>keys.includes(k)))||rows.some(r=>strongKeys(r.imported).some(k=>keys.includes(k)))) throw new Error('Código, serie o matrícula repetidos: corrige el identificador o confirma que es duplicado.');
+    if(target) used.add(target.id);
+    rows.push({key:inventoryIdentityKey(imported),imported,existing:target});
+  }
+  return rows;
+}
