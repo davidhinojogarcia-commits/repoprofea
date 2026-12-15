@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import handler from '../api/inventory-analyze-excel';
 import { recognizeInventoryEquipment, equipmentType, equipmentNameKey, equipmentSummaryType, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
-import { buildInventoryImportPlan, resolveInventoryReview } from '../src/lib/inventoryExcelImport';
+import { buildAutomaticInventoryImportPlan, buildInventoryImportPlan, resolveInventoryReview } from '../src/lib/inventoryExcelImport';
 import type { InventoryItem } from '../src/services/inventoryService';
 
 const raw = (nombre: string, cantidad = 1, extra: Record<string, unknown> = {}) => ({
@@ -113,3 +113,14 @@ assert.equal(pump.detalles['Revisión necesaria'],undefined);
 assert.equal(payload.items[1].nombre,'Hormigonera');
 assert.equal(payload.items[1].cantidad,2);
 console.log('PASS real XLSX parser fixture, technical columns and source values.');
+
+const auto=buildAutomaticInventoryImportPlan([summary('Hormigonera',18),raw('Hormigonera',18,{codigo:'H1'}),uncertain,summary('Generador',7)],[]);
+assert.equal(auto.rows.length,3);
+assert.equal(auto.rows.reduce((n,r)=>n+(r.imported.cantidad||0),0),26);
+assert.ok(auto.rows.some(r=>r.imported.nombre.startsWith('Equipo sin identificar')));
+assert.ok(auto.rows.find(r=>r.imported.nombre==='Hormigonera')?.imported.detalles?.['Resumen original Excel']);
+const autoExisting=auto.rows.map((r,index)=>({...r.imported,id:'auto-'+index,ubicacionActual:'Nave'}) as InventoryItem);
+const autoRepeat=buildAutomaticInventoryImportPlan([summary('Hormigonera',18),raw('Hormigonera',18,{codigo:'H1'}),uncertain,summary('Generador',7)],autoExisting,'Nave');
+assert.equal(autoRepeat.creates,0);
+assert.equal(autoRepeat.updates,3);
+console.log('PASS automatic import includes uncertain records, summary-only types and repeat protection.');
