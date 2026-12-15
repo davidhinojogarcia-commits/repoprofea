@@ -166,6 +166,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
   const [reviewDecisions,setReviewDecisions]=useState<Record<number,InventoryReviewDecision>>({});
   const [acceptedDifferences,setAcceptedDifferences]=useState<string[]>([]);
   const [reviewError,setReviewError]=useState('');
+  const [savedReview,setSavedReview]=useState<Record<number,string>>({});
   const importRequest=useRef(false);
   const excelImportRef = useRef<HTMLInputElement>(null);
   const movementUploads = useRef<{ id: string; files: File[]; paths: string[] } | null>(null);
@@ -328,19 +329,45 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
       if(!detected.length)throw new Error('No se reconocieron filas en el Excel.');
       const existing=await listInventoryItems(park.id);
       const plan=buildInventoryImportPlan(detected,existing,baseLocation);
-      setReviewDecisions({});setAcceptedDifferences([]);
+      setReviewDecisions({});setAcceptedDifferences([]);setSavedReview({});
       setImportDraft({parkId:park.id,plan,existing});
     } catch(error:any){setExcelImportNotice(error?.message||'No se pudo analizar el Excel.');}
     finally{importRequest.current=false;setExcelImportBusy(false);if(excelImportRef.current)excelImportRef.current.value='';}
+  };
+  const saveSingleReview=async(index:number)=>{
+    if(!importDraft||!park||park.id!==importDraft.parkId||importRequest.current||savedReview[index])return;
+    const draft=importDraft,decision=reviewDecisions[index];
+    if(!decision)return;
+    setReviewError('');
+    importRequest.current=true;setExcelImportBusy(true);
+    try{
+      if(!navigator.onLine)throw new Error('Se necesita conexión para guardar.');
+      const current=await listInventoryItems(park.id);
+      if(draft.plan.existingSummaryCount&&!draft.plan.summaryOnly&&decision.action!=='duplicate'&&decision.action!=='ignore')throw new Error('Revisa primero las fichas antiguas del resumen para evitar duplicidades.');
+      const scope={...draft.plan,reviewRows:[draft.plan.reviewRows[index]],reconciliation:[]};
+      const resolved=resolveInventoryReview(scope,[decision],current,[]);
+      const rows=resolved.slice(scope.rows.length);
+      if(rows.length){
+        const result=await applyInventoryImportPlan(park.id,baseLocation,rows);
+        if(result.failed||result.created+result.updated!==rows.length)throw new Error('No se pudo confirmar el guardado. Comprueba el inventario antes de reintentar.');
+      }
+      setSavedReview(prev=>({...prev,[index]:rows.length?'Importada':decision.action==='duplicate'?'Duplicado confirmado':'Fila descartada'}));
+      const fresh=await listInventoryItems(park.id);
+      setImportDraft(prev=>prev?{...prev,existing:fresh}:prev);
+      await reload(park.id);
+      setExcelImportNotice('Revisión parcial guardada. Puedes continuar con las demás herramientas.');
+    }catch(error:any){setReviewError(error?.message||'No se pudo guardar la herramienta.');}
+    finally{importRequest.current=false;setExcelImportBusy(false);}
   };
   const submitReviewedImport=async()=>{
     if(!importDraft||!park||park.id!==importDraft.parkId||importRequest.current)return;
     const draft=importDraft;
     setReviewError('');
     try{
-      const decisions=draft.plan.reviewRows.map((_,index)=>reviewDecisions[index]);
+      const pending=draft.plan.reviewRows.map((raw,index)=>({raw,index})).filter(({index})=>!savedReview[index]);
+      const decisions=pending.map(({index})=>reviewDecisions[index]);
       if(decisions.some(d=>!d))throw new Error('Debes decidir sobre todas las filas dudosas.');
-      const rows=resolveInventoryReview(draft.plan,decisions,draft.existing,acceptedDifferences);
+      const rows=resolveInventoryReview({...draft.plan,reviewRows:pending.map(p=>p.raw)},decisions,draft.existing,acceptedDifferences);
       if(draft.plan.existingSummaryCount&&!draft.plan.summaryOnly)throw new Error('Existen fichas de resúmenes antiguos. Revísalas en el inventario antes de importar para no duplicar existencias.');
       if(!navigator.onLine)throw new Error('Se necesita conexión para finalizar la importación.');
       importRequest.current=true;setExcelImportBusy(true);
@@ -656,21 +683,23 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
 
     {importDraft && <Modal title="Revisión asistida del Excel" onClose={()=>{if(!importRequest.current)setImportDraft(null);}}>
       <div className="space-y-4">
-        <p className="text-sm">Comprueba los equipos dudosos y las diferencias antes de guardar. Ninguna ficha pendiente se omitirá sin tu decisión.</p>
-        <div className="rounded-xl border p-3 text-sm">Importación propuesta: {importDraft.plan.rows.length} fichas · {importDraft.plan.reviewRows.length} filas pendientes · {importDraft.plan.duplicates} duplicados reconocidos.</div>
+        <p className="text-sm">Comprueba los equipos dudosos y las diferencias antes de guardar. Puedes importar cada herramienta por separado y dejar las demás pendientes.</p>
+        <div className="rounded-xl border p-3 text-sm">Importación propuesta: {importDraft.plan.rows.length} fichas · {importDraft.plan.reviewRows.length-Object.keys(savedReview).length} filas pendientes · {Object.keys(savedReview).length} resueltas · {importDraft.plan.duplicates} duplicados reconocidos.</div>
         {importDraft.plan.reconciliation.length>0&&<div className="space-y-2"><h4 className="font-bold">Comparación con el resumen original</h4>{importDraft.plan.reconciliation.map(row=><div key={row.type} className="rounded-xl border p-3 text-sm"><b>{row.type}</b><p>Excel: {row.declared??'Sin total'} · Detalle: {row.detail} · {row.status}</p>{row.status!=='cuadra'&&!importDraft.plan.summaryOnly&&<label className="flex items-start gap-2 mt-2"><input type="checkbox" checked={acceptedDifferences.includes(row.type)} onChange={e=>setAcceptedDifferences(prev=>e.target.checked?[...prev,row.type]:prev.filter(t=>t!==row.type))}/>Confirmo que he revisado esta diferencia y acepto las cantidades del detalle corregido.</label>}</div>)}</div>}
         {importDraft.plan.reviewRows.map((raw,index)=>{
           const decision=reviewDecisions[index];
+          if(savedReview[index])return <div key={index} className="rounded-xl border border-emerald-300 p-3 text-sm text-emerald-700 dark:text-emerald-300"><b>{index+1}. {raw.nombre}</b> · {savedReview[index]}</div>;
           const item=decision?.item||raw;
           const change=(patch:Partial<ImportedInventoryItem>)=>setReviewDecisions(prev=>({...prev,[index]:{action:prev[index]?.action||'new',existingId:prev[index]?.existingId,item:{...(prev[index]?.item||raw),...patch}}}));
           return <div key={index} className="rounded-xl border p-3 space-y-2"><h4 className="font-bold text-sm">{index+1}. {raw.nombre}</h4><p className="text-xs break-words">{String(raw.detalles?.['Hoja origen']||'')} · fila {String(raw.detalles?.['Fila origen']||raw.detalles?.['Filas origen']||'')} · {String(raw.detalles?.['Revisión necesaria']||'Coincidencia o cantidad dudosa')}</p>
           {raw.detalles?.['Celdas originales']!=null&&<p className="text-xs break-words text-slate-500">{String(raw.detalles['Celdas originales'])}</p>}
           <Field label="Decisión"><select className={inputClass} value={decision?.action||''} onChange={e=>{const action=e.target.value as InventoryReviewDecision['action'];setReviewDecisions(prev=>{const next={...prev};if(!action)delete next[index];else next[index]={action,item,existingId:undefined};return next;});}}><option value="">Pendiente de confirmar</option><option value="new">Añadir como equipo nuevo</option><option value="update">Actualizar ficha existente</option><option value="duplicate">Es un duplicado (no sumar)</option><option value="ignore">No es una herramienta</option></select></Field>
           {decision&&(decision.action==='new'||decision.action==='update')&&<><div className="grid sm:grid-cols-2 gap-2"><Field label="Nombre"><input className={inputClass} value={item.nombre} onChange={e=>change({nombre:e.target.value})}/></Field><Field label="Categoría"><input className={inputClass} value={item.categoria} onChange={e=>change({categoria:e.target.value})}/></Field><Field label="Cantidad"><input type="number" min="1" step="1" className={inputClass} value={item.cantidad??''} onChange={e=>change({cantidad:Number(e.target.value)})}/></Field><Field label="Código"><input className={inputClass} value={item.codigo||''} onChange={e=>change({codigo:e.target.value})}/></Field></div>{decision.action==='update'&&<Field label="Ficha existente"><select className={inputClass} value={decision.existingId||''} onChange={e=>setReviewDecisions(prev=>({...prev,[index]:{...decision,existingId:e.target.value}}))}><option value="">Selecciona equipo</option>{importDraft.existing.filter(i=>i.activo&&i.estado!=='Baja').map(i=><option key={i.id} value={i.id}>{equipmentLabel(i)} · {i.cantidad} ud.</option>)}</select></Field>}</>}
+          <button type="button" disabled={excelImportBusy||!decision} onClick={()=>void saveSingleReview(index)} className="w-full rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">{decision?.action==='ignore'||decision?.action==='duplicate'?'Confirmar decisión':'Importar esta herramienta'}</button>
           </div>;
         })}
         {reviewError&&<p role="alert" className="text-sm text-red-700 dark:text-red-300">{reviewError}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><button disabled={excelImportBusy} onClick={()=>setImportDraft(null)} className="rounded-xl border px-4 py-3 text-sm font-bold">Cancelar</button><button disabled={excelImportBusy||Object.keys(reviewDecisions).length!==importDraft.plan.reviewRows.length} onClick={()=>void submitReviewedImport()} className="rounded-xl bg-brand-primary text-white px-4 py-3 text-sm font-bold disabled:opacity-40">{excelImportBusy?'Guardando…':'Confirmar e importar'}</button></div>
+        <div className="flex flex-wrap justify-end gap-2"><button disabled={excelImportBusy} onClick={()=>setImportDraft(null)} className="rounded-xl border px-4 py-3 text-sm font-bold">{Object.keys(savedReview).length?'Cerrar revisión (conservar guardadas)':'Cancelar'}</button><button disabled={excelImportBusy||importDraft.plan.reviewRows.some((_,index)=>!savedReview[index]&&!reviewDecisions[index])} onClick={()=>void submitReviewedImport()} className="rounded-xl bg-brand-primary text-white px-4 py-3 text-sm font-bold disabled:opacity-40">{excelImportBusy?'Guardando…':'Confirmar e importar'}</button></div>
       </div>
     </Modal>}
     {deleteTarget && <Modal title={deleteTarget.mode==='complete'?'Vaciar inventario completo':'Eliminar equipos definitivamente'} onClose={()=>{if(!deleteRequest.current)setDeleteTarget(null);}}>
