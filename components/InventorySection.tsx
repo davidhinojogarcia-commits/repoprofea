@@ -324,9 +324,20 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
       const detected = await analyzeInventoryExcel(file);
       if (!detected.length) throw new Error('No se reconocieron máquinas o herramientas en el Excel.');
       const plan = buildInventoryImportPlan(detected, await listInventoryItems(park.id), baseLocation);
-      setExcelReview(plan.reviewRows.map(item => [item.nombre, item.codigo, item.detalles?.['Hoja origen'], item.detalles?.['Fila origen'] ? `fila ${item.detalles['Fila origen']}` : '', `${item.cantidad || 1} ud.`].filter(Boolean).join(' · ')));
+      const reconciliation = plan.reconciliation || [];
+      const comparison = reconciliation.map(row => row.type + ': Excel ' + (row.declared ?? 'sin total') + ' · Detalle ' + row.detail + ' · ' + (row.status==='cuadra'?'Correcto':row.status==='solo resumen'?'Sin fichas detalladas':row.status==='sin resumen'?'Sin total declarado':'Diferencia '+(row.difference!>0?'+':'')+row.difference));
+      setExcelReview([...comparison,...plan.reviewRows.map(item => [item.nombre,item.codigo,item.detalles?.['Hoja origen'],item.detalles?.['Fila origen'] ? 'fila '+item.detalles['Fila origen'] : '', (item.cantidad || 1)+' ud.'].filter(Boolean).join(' · '))]);
+      if (plan.summaryRowCount && !plan.summaryOnly && (plan.discrepancies || plan.review)) {
+        setExcelImportNotice('Importación bloqueada: '+plan.discrepancies+' diferencias en la comparación del resumen y '+plan.reviewRows.length+' filas pendientes de revisión. No se ha modificado el inventario. Revisa los resultados antes de corregir el Excel.');
+        return;
+      }
+      if (plan.summaryRowCount && plan.existingSummaryCount && !plan.summaryOnly) {
+        setExcelImportNotice('Importación bloqueada: ya existen '+plan.existingSummaryCount+' fichas procedentes de hojas de resumen. Revisa esas fichas antes de importar para no duplicar existencias. No se ha modificado el inventario.');
+        return;
+      }
       const confirmed = window.confirm(
         'Se han reconocido ' + detected.length + ' filas de inventario en el Excel.\n\n' +
+        (plan.summaryRowCount ? (plan.summaryOnly ? 'El archivo solo contiene resumen; se importará como existencias por lotes.\n\n' : 'Resumen contrastado: '+plan.reconciliation.length+' tipos comprobados; sus filas no se sumarán al inventario.\n\n') : 'El archivo no contiene hoja de resumen reconocida.\n\n') +
         '• Nuevos: ' + plan.creates + '\n' +
         '• Coincidencias que se actualizarán: ' + plan.updates + '\n' +
         '• Duplicados identificados: ' + plan.duplicates + '\n' +
