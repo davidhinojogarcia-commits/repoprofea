@@ -73,15 +73,15 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
   pdf.setFont('helvetica','bold');
   pdf.text('TOTAL ACTIVO: ' + units(active) + ' unidades   |   Tipos activos: ' + totals.filter(([, count])=>count.active>0).length + '   |   Bajas: ' + units(inactive) + ' unidades',14,y,{maxWidth:182});
   y+=8;
-  table(['Tipo de herramienta o maquinaria','Activas (ud.)','Bajas (ud.)','Total (ud.)'],[
-    ...totals.map(([type,count])=>[type,count.active,count.inactive,count.active+count.inactive]),
-    ['TOTAL GENERAL',units(active),units(inactive),units(snapshot.items)],
-  ],{0:{cellWidth:107},1:{cellWidth:25},2:{cellWidth:25},3:{cellWidth:25}});
-  if(y>258)newPage();
   pdf.setFont('helvetica','normal');
   pdf.setFontSize(8);
   pdf.setTextColor(60,72,88);
   pdf.text('Las cantidades incluyen las unidades de cada lote. Las bajas se separan del inventario activo.',14,y,{maxWidth:182});
+  y+=7;
+  table(['Tipo de herramienta o maquinaria','Activas (ud.)','Bajas (ud.)','Total (ud.)'],[
+    ...totals.map(([type,count])=>[type,count.active,count.inactive,count.active+count.inactive]),
+    ['TOTAL GENERAL',units(active),units(inactive),units(snapshot.items)],
+  ],{0:{cellWidth:107},1:{cellWidth:25},2:{cellWidth:25},3:{cellWidth:25}});
 
   // The detailed inventory always begins on a fresh page after the summary.
   newPage();
