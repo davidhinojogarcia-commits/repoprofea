@@ -1,5 +1,6 @@
 import { reportOperationalError } from '../src/lib/operationalLog.js';
 import * as XLSX from 'xlsx';
+import { equipmentType } from '../src/lib/inventoryEquipmentTypes.js';
 
 type Row = Record<string, string>;
 
@@ -65,7 +66,7 @@ const stateFrom = (value: string) => {
 
 const categoryFrom = (name: string, sheetName: string, explicit = '') => {
   if (explicit.trim()) return explicit.trim();
-  const n = norm(name);
+  const n = norm(equipmentType(name));
   if (/vehiculo|camion|furgon|tractor|excavadora|retro|dumpe?r|carretilla elevadora|maquina/.test(n)) return 'MAQUINARIA';
   if (/taladro|radial|amoladora|martillo|sierra|hormigonera|compresor|generador|soldadora|desbrozadora|motosierra/.test(n)) return 'HERRAMIENTAS ELÉCTRICAS / MAQUINARIA LIGERA';
   if (/pala|pico|azada|rastrillo|carretilla|llave|destornillador|alicate|martillo/.test(n)) return 'HERRAMIENTAS';
@@ -150,7 +151,7 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
     header: 1,
     raw: false,
     defval: '',
-    blankrows: false,
+    blankrows: true,
   }) as unknown[][];
 
   if (!rows.length) return [];
@@ -187,7 +188,7 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
   for (let r = 0; r < rows.length; r++) {
     const cells = (rows[r] || []).map(cleanCell).filter(Boolean);
     if (cells.length === 0 || isNoiseRow(cells)) continue;
-    const probableName = cells.find(v => /[a-záéíóúñ]/i.test(v) && v.length >= 3) || '';
+    const probableName = cells.find(v => equipmentType(v) !== norm(v)) || cells.find(v => /[a-záéíóúñ]/i.test(v) && v.length >= 3) || '';
     if (!probableName) continue;
     const details: Record<string, string> = {};
     cells.forEach((v, idx) => { details[`Columna ${idx + 1}`] = v; });
@@ -208,14 +209,6 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
     });
   }
   return items;
-};
-
-const identity = (item: any) => {
-  const clean = (v: unknown) => compact(v);
-  if (clean(item.matricula)) return `M:${clean(item.matricula)}`;
-  if (clean(item.numeroSerie)) return `S:${clean(item.numeroSerie)}`;
-  if (clean(item.codigo)) return `C:${clean(item.codigo)}`;
-  return `N:${[item.nombre, item.marca, item.modelo, item.categoria].map(clean).join('|')}`;
 };
 
 export default function handler(req: any, res: any) {
@@ -244,18 +237,8 @@ export default function handler(req: any, res: any) {
       all.push(...parseSheet(sheet, sheetName));
     }
 
-    const unique = new Map<string, any>();
-    all.forEach((item, idx) => {
-      const key = identity(item) || `ROW:${idx}`;
-      const previous = unique.get(key);
-      unique.set(key, previous ? {
-        ...previous,
-        ...Object.fromEntries(Object.entries(item).filter(([, v]) => v !== '' && v != null)),
-        detalles: { ...(previous.detalles || {}), ...(item.detalles || {}) },
-      } : item);
-    });
-
-    const items = Array.from(unique.values()).filter(item => String(item.nombre || '').trim());
+    // Keep source rows intact: the import planner distinguishes individual IDs from stock quantities.
+    const items = all.filter(item => String(item.nombre || '').trim());
     if (!items.length) {
       return res.status(422).json({
         error: 'El Excel se ha leído correctamente, pero no se han podido identificar filas de herramientas o maquinaria. Revisa que exista al menos una columna con nombre/descripcion/equipo.',
