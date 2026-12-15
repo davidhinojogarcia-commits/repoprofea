@@ -42,5 +42,41 @@ try {
  await set(label('Tipo'),'Devolución a nave');await action(()=>find('Registrar movimiento').click());assert(rows()[0].textContent.includes('Supervisor del último movimiento'));assert(!rows()[0].textContent.includes('En uso:'));
  await action(()=>document.querySelector('[aria-label="Ver equipos de Lucía Núñez"]').click());
  await set(label('Parque visible'),'park-b');assert.equal(document.querySelector('[aria-label="Filtrar por responsable"]').value,'');assert.equal(rows().length,1);assert(rows()[0].textContent.includes('Equipo parque B'));
+ // Deletion controls: cancel, single, filtered selection and complete (including archived).
+ await set(label('Parque visible'),'park-a');
+ await action(()=>rows()[0].querySelector('[title="Eliminar definitivamente"]').click());
+ await action(()=>find('Eliminar definitivamente').click()); // explicit confirm
+ assert.equal(__usage.deletes.length,1);
+ assert.equal(__usage.deletes[0].parkId,'park-a');
+ assert.equal(__usage.deletes[0].ids.length,1);
+ await action(()=>find('Seleccionar equipos').click());
+ await action(()=>find('Seleccionar visibles').click());
+ await action(()=>find('Eliminar seleccionados (3)').click());
+ let dialog=document.querySelector('[role="dialog"]');
+ assert.equal([...dialog.querySelectorAll('button')].find(b=>b.textContent.trim()==='Eliminar definitivamente').disabled,true);
+ await action(()=>find('Cancelar').click());
+ assert.equal(__usage.deletes.length,1,'cancel never deletes');
+ await set(document.querySelector('[aria-label="Buscar equipo o responsable"]'),'Taladro');
+ assert.equal(rows().length,1);
+ assert(find('Eliminar seleccionados (0)').disabled,'changing filters clears selection');
+ await action(()=>find('Seleccionar visibles').click());
+ await action(()=>find('Eliminar seleccionados (1)').click());
+ await set(document.querySelector('[role="dialog"] input'),'ELIMINAR');
+ await action(()=>find('Eliminar definitivamente').click());
+ assert.equal(__usage.deletes.length,2);
+ assert.equal(__usage.deletes[1].ids.length,1);
+ await set(document.querySelector('[aria-label="Buscar equipo o responsable"]'),'no existe');
+ __usage.items.push({...__usage.items.find(i=>i.parkId==='park-a'),id:'archived',activo:false,estado:'Baja'});
+ await mount();await action(()=>find('Inventario').click());
+ await set(document.querySelector('[aria-label="Buscar equipo o responsable"]'),'no existe');
+ await action(()=>find('Vaciar inventario').click());
+ assert(document.querySelector('[role="dialog"]').textContent.includes('dados de baja'));
+ await set(document.querySelector('[role="dialog"] input'),'VACIAR');
+ await action(()=>find('Eliminar definitivamente').click());
+ assert.equal(__usage.deletes.length,3);
+ assert.equal(__usage.deletes[2].complete,true);
+ assert(__usage.deletes[2].ids.includes('archived'));
+ assert.equal(__usage.items.filter(i=>i.parkId==='park-a').length,0);
+ assert.equal(__usage.items.filter(i=>i.parkId==='park-b').length,1);
  console.log('PASS real inventory React UI: names/usage/counts, accepted-only selector, search/filter without calls, slow double submit, save failure/retry, single photo upload, persisted selection on reload, return, departure reset and park isolation. JSDOM.');
 } finally {if(root)await (await import('react')).act(()=>root.unmount());dom.window.close();await fs.unlink(output).catch(()=>{});delete globalThis.__usage;delete globalThis.__inventory;}
