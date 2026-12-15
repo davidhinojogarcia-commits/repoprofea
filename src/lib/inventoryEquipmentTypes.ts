@@ -53,6 +53,7 @@ export const equipmentType = (name: unknown): string => {
 // For matching, preserve trailing specifications, not just the broad family.
 export const equipmentNameKey = (name: unknown): string => {
   const clean = normalizeEquipmentText(name);
+  if (types.some(([label]) => normalizeEquipmentText(label) === clean)) return clean;
   const match = types.find(([, pattern]) => pattern.test(clean));
   return match ? normalizeEquipmentText(match[0]) + clean.replace(match[1], '') : clean;
 };
