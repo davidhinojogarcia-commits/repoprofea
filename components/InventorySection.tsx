@@ -36,6 +36,7 @@ import {
 import QRCode from 'qrcode';
 import { PageHeader } from './ui/PageHeader';
 import { exportInventoryStatusPdf } from '../src/lib/inventoryPdf';
+import { equipmentUnits, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
 import { analyzeInventoryExcel, applyInventoryImportPlan, buildInventoryImportPlan } from '../src/lib/inventoryExcelImport';
 import {
   INVENTORY_ZONES,
@@ -225,7 +226,9 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
     () => activeItems.filter(item => inventoryIsInUse(item.estado)),
     [activeItems],
   );
-  const kpis = useMemo(() => ({ total: activeItems.length, disponibles: activeItems.filter(i => i.estado === 'Disponible').length, curso: inUseItems.length, incidencias: activeItems.filter(i => /aver|repar|revisión|fuera/i.test(i.estado)).length }), [activeItems, inUseItems]);
+  const countUnits = (entries: InventoryItem[]) => entries.reduce((sum, i) => sum + (i.estado === 'Baja' ? 0 : equipmentUnits(i.cantidad)), 0);
+  const kpis = useMemo(() => ({ total: countUnits(activeItems), disponibles: countUnits(activeItems.filter(i => i.estado === 'Disponible')), curso: countUnits(inUseItems), incidencias: countUnits(activeItems.filter(i => /aver|repar|revisión|fuera/i.test(i.estado))) }), [activeItems, inUseItems]);
+  const typeTotals = useMemo(() => summarizeEquipment(activeItems), [activeItems]);
 
   const openQr = async (item: InventoryItem) => {
     const url = new URL(window.location.href); url.search = ''; url.searchParams.set('inventoryItem', item.id);
@@ -282,12 +285,14 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
     try {
       const detected = await analyzeInventoryExcel(file);
       if (!detected.length) throw new Error('No se reconocieron máquinas o herramientas en el Excel.');
-      const plan = buildInventoryImportPlan(detected, items);
+      const plan = buildInventoryImportPlan(detected, await listInventoryItems(park.id), baseLocation);
       const confirmed = window.confirm(
-        'Se han reconocido ' + plan.rows.length + ' equipos en el Excel.\n\n' +
+        'Se han reconocido ' + detected.length + ' filas de inventario en el Excel.\n\n' +
         '• Nuevos: ' + plan.creates + '\n' +
-        '• Coincidencias que se actualizarán: ' + plan.updates + '\n\n' +
-        'Las coincidencias se identifican por matrícula, número de serie, código o, si no existen, por nombre + marca + modelo + categoría.\n\n¿Continuar con la importación?'
+        '• Coincidencias que se actualizarán: ' + plan.updates + '\n' +
+        '• Duplicados identificados: ' + plan.duplicates + '\n' +
+        '• Casos omitidos para revisión manual: ' + plan.review + '\n\n' +
+        'Se reconocen abreviaturas y se suman unidades sin identificador dentro de una misma hoja. Las coincidencias dudosas no se modifican.\n\n¿Continuar con la importación?'
       );
       if (!confirmed) {
         setExcelImportNotice('Importación cancelada antes de modificar el inventario.');
@@ -297,7 +302,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
       await reload(park.id);
       setExcelImportNotice(
         'Importación completada: ' + result.created + ' nuevos · ' + result.updated + ' actualizados' +
-        (result.failed ? ' · ' + result.failed + ' con error' : '') + '.'
+        (result.failed ? ' · ' + result.failed + ' con error' : '') + (plan.review ? ' · ' + plan.review + ' pendientes de revisión manual' : '') + '.'
       );
     } catch (error: any) {
       reportOperationalError('[inventory-excel-import]', error);
@@ -593,6 +598,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
       ['resumen', 'Resumen', ClipboardList], ['inventario', 'Inventario', Boxes], ['movimientos', 'Movimientos', History], ['mantenimiento', 'Mantenimiento', Stethoscope], ['documentacion', 'Documentos', FileCheck2], ['trazabilidad', 'Trazabilidad', MapPinned],
     ] as [Tab, string, React.ElementType][]).map(([id, label, Icon]) => <button style={{ whiteSpace: 'nowrap', flexShrink: 0, width: 'auto' }} key={id} onClick={() => setTab(id)} className={`inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-bold border ${tab === id ? 'bg-brand-primary text-white border-brand-primary' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}><Icon className="w-4 h-4" />{label}</button>)}</div></div>
 
+    {tab === 'resumen' && <section className="ui-surface p-3 sm:p-5" aria-label="Resumen por tipo de equipo"><div className="flex items-center justify-between gap-2 mb-3"><h3 className="font-black text-sm sm:text-base">Inventario por tipo</h3><span className="text-xs text-slate-500 dark:text-slate-400">{typeTotals.length} tipos · {kpis.total} unidades</span></div>{typeTotals.length ? <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">{typeTotals.map(({type, quantity}) => <div key={type} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2"><span className="min-w-0 break-words text-sm font-semibold">{type}</span><span className="shrink-0 font-black tabular-nums text-sm text-brand-primary dark:text-blue-300">{quantity}</span></div>)}</div> : <p className="text-sm text-slate-500">No hay equipos activos en este parque.</p>}</section>}
     {tab === 'resumen' && <SummaryView items={activeItems} movements={movements} documents={documents} shares={parkShares} onOpenItem={id => { setTraceItemId(id); setTab('trazabilidad'); }} />}
     {tab === 'inventario' && <InventoryView items={filtered} documents={documents} shares={parkShares} categories={categories} search={search} category={category} status={status} supervisorId={supervisorId} setSupervisorId={setSupervisorId} setSearch={setSearch} setCategory={setCategory} setStatus={setStatus} onMove={setMovementItem} onMaintenance={setMaintenanceItem} onDocument={i => { setDocumentItem(i); setTab('documentacion'); }} onEdit={i => setEditingItem({ ...i })} onQr={openQr} onTrace={i => { setTraceItemId(i.id); setTab('trazabilidad'); }} onDelete={async i => { if (!park || !confirm(`¿Dar de baja ${i.nombre}?`)) return; await softDeleteInventoryItem(i.id); await reload(park.id); }} />}
     {tab === 'movimientos' && <MovementsView actorId={actorId} onNotify={id=>void notifyBreakdown(id)} movements={movements} items={items} onTrace={id => { setTraceItemId(id); setTab('trazabilidad'); }} onEdit={setEditingMovement} onDelete={removeMovement} />}
