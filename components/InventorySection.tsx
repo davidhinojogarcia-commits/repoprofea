@@ -153,6 +153,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
   const [fullExportBusy, setFullExportBusy] = useState<'excel' | 'pdf' | null>(null);
   const [excelImportBusy, setExcelImportBusy] = useState(false);
   const [excelImportNotice, setExcelImportNotice] = useState('');
+  const [excelReview, setExcelReview] = useState<string[]>([]);
   const excelImportRef = useRef<HTMLInputElement>(null);
   const movementUploads = useRef<{ id: string; files: File[]; paths: string[] } | null>(null);
 
@@ -282,10 +283,12 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
     if (!park) return;
     setExcelImportBusy(true);
     setExcelImportNotice('');
+    setExcelReview([]);
     try {
       const detected = await analyzeInventoryExcel(file);
       if (!detected.length) throw new Error('No se reconocieron máquinas o herramientas en el Excel.');
       const plan = buildInventoryImportPlan(detected, await listInventoryItems(park.id), baseLocation);
+      setExcelReview(plan.reviewRows.map(item => [item.nombre, item.codigo, item.detalles?.['Hoja origen'], item.detalles?.['Fila origen'] ? `fila ${item.detalles['Fila origen']}` : '', `${item.cantidad || 1} ud.`].filter(Boolean).join(' · ')));
       const confirmed = window.confirm(
         'Se han reconocido ' + detected.length + ' filas de inventario en el Excel.\n\n' +
         '• Nuevos: ' + plan.creates + '\n' +
@@ -571,6 +574,7 @@ export const InventorySection: React.FC<InventorySectionProps> = ({ savedObras }
         <div className="font-black text-sm">Carga masiva de herramientas y maquinaria</div>
         <div className="text-xs text-slate-500 mt-1">Reconoce automáticamente los datos del Excel, crea equipos nuevos y actualiza coincidencias sin duplicarlas.</div>
         {excelImportNotice && <div className="mt-2 text-xs font-semibold text-blue-700 dark:text-blue-300">{excelImportNotice}</div>}
+        {!!excelReview.length && <details className="mt-2 text-xs"><summary className="cursor-pointer font-bold text-amber-800 dark:text-amber-300">Revisar {excelReview.length} coincidencias dudosas (no importadas)</summary><div className="mt-2 max-h-60 overflow-y-auto space-y-1">{excelReview.map((line, index) => <p key={index} className="break-words text-slate-600 dark:text-slate-300">{line}</p>)}</div></details>}
       </div>
       <div className="shrink-0">
         <input
