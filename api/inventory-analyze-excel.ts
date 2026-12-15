@@ -127,7 +127,9 @@ const rowToItem = (row: Row, sheetName: string, rowNumber: number) => {
   details['Fila origen'] = String(rowNumber);
 
   const cantidadRaw = get('cantidad').replace(',', '.');
-  const cantidad = Math.max(1, Math.round(Number(cantidadRaw) || 1));
+  const parsedQuantity = Number(cantidadRaw);
+  const cantidad = Number.isSafeInteger(parsedQuantity) && parsedQuantity>0 ? parsedQuantity : 1;
+  if(cantidadRaw && (!Number.isSafeInteger(parsedQuantity)||parsedQuantity<=0)) details['Revisión necesaria']='Cantidad original no válida: '+get('cantidad');
 
   return {
     codigo: get('codigo'),
@@ -179,7 +181,8 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
       }
 
       const item = rowToItem(row, sheetName, r + 1);
-      if (item) items.push(item);
+      if (item) { item.detalles['Celdas originales']=JSON.stringify(cells); items.push(item); }
+      else items.push({nombre:'Fila sin identificar',categoria:sheetName,cantidad:1,estado:'Disponible',detalles:{'Hoja origen':sheetName,'Fila origen':String(r+1),'Celdas originales':JSON.stringify(cells),'Revisión necesaria':'No se ha identificado el equipo'}});
     }
     return items;
   }
@@ -189,23 +192,24 @@ const parseSheet = (sheet: XLSX.WorkSheet, sheetName: string) => {
     const cells = (rows[r] || []).map(cleanCell).filter(Boolean);
     if (cells.length === 0 || isNoiseRow(cells)) continue;
     const probableName = cells.find(v => equipmentType(v) !== norm(v)) || cells.find(v => /[a-záéíóúñ]/i.test(v) && v.length >= 3) || '';
-    if (!probableName) continue;
+    const possibleQuantities=cells.filter(v=>/^\d+$/.test(v)&&Number(v)>0);
+    const suggestedQuantity=possibleQuantities.length===1?Number(possibleQuantities[0]):1;
     const details: Record<string, string> = {};
     cells.forEach((v, idx) => { details[`Columna ${idx + 1}`] = v; });
     items.push({
       codigo: /^[A-Z0-9._/-]+$/i.test(cells[0] || '') && cells[0] !== probableName ? cells[0] : '',
       categoria: categoryFrom(probableName, sheetName),
-      nombre: probableName,
+      nombre: probableName || 'Fila sin identificar',
       marca: '',
       modelo: '',
       numeroSerie: '',
       matricula: '',
-      cantidad: 1,
-      tipoGestion: 'individual',
+      cantidad: suggestedQuantity,
+      tipoGestion: suggestedQuantity>1?'lote':'individual',
       estado: 'Disponible',
       ubicacionActual: '',
       observaciones: '',
-      detalles: { ...details, 'Hoja origen': sheetName, 'Fila origen': String(r + 1) },
+      detalles: { ...details, 'Hoja origen': sheetName, 'Fila origen': String(r + 1), 'Celdas originales': JSON.stringify(cells), 'Revisión necesaria':'Hoja sin cabecera fiable: confirma nombre y cantidad' },
     });
   }
   return items;
