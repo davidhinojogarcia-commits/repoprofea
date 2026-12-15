@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { equipmentType, equipmentUnits } from './inventoryEquipmentTypes';
+import { equipmentSummaryType, equipmentUnits } from './inventoryEquipmentTypes';
 import type {
   InventoryPark, InventoryParkShare, InventoryItem,
   InventoryMaintenance, InventoryDocument,
@@ -58,7 +58,7 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
   const inactive = snapshot.items.filter(i => !isActive(i));
   const counts = new Map<string, { active: number; inactive: number }>();
   for (const item of snapshot.items) {
-    const type = equipmentType(item.nombre);
+    const type = equipmentSummaryType(item);
     const count = counts.get(type) || { active: 0, inactive: 0 };
     if (isActive(item)) count.active += equipmentUnits(item.cantidad);
     else count.inactive += equipmentUnits(item.cantidad);
@@ -89,7 +89,7 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
   section('2. Inventario detallado · todas las herramientas y máquinas');
   const sortedItems=snapshot.items.slice().sort((a,b)=>
     Number(isActive(b))-Number(isActive(a)) ||
-    equipmentType(a.nombre).localeCompare(equipmentType(b.nombre),'es') ||
+    equipmentSummaryType(a).localeCompare(equipmentSummaryType(b),'es') ||
     a.codigo.localeCompare(b.codigo,'es',{numeric:true}) || a.id.localeCompare(b.id));
   const names=new Map(snapshot.items.map(i=>[i.id,[i.codigo,i.nombre].filter(Boolean).join(' · ')]));
   const shareNames=new Map(snapshot.shares.filter(s=>s.userId).map(s=>[s.userId!,s.displayName]));
@@ -100,7 +100,7 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
     linesOf([
       i.nombre + (isActive(i)?'':' (BAJA)'),
       field('Código',i.codigo),
-      field('Tipo',equipmentType(i.nombre)),
+      field('Tipo',equipmentSummaryType(i)),
       field('Categoría',i.categoria),
       i.tipoGestion==='lote'?'Lote':'Individual',
     ]),
