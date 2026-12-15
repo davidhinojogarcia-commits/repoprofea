@@ -92,21 +92,22 @@ export const analyzeInventoryExcel = async (file: File): Promise<ImportedInvento
 export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[], baseLocation = '') => {
   const groups = new Map<string, ImportedInventoryItem[]>();
   const identified: ImportedInventoryItem[] = [];
-  let review = 0;
+  const reviewRows: ImportedInventoryItem[] = [];
   let duplicates = 0;
   for (const raw of detected) {
     const canonical = equipmentType(raw.nombre);
-    const item = { ...raw, nombre: equipmentNameKey(raw.nombre) === equipmentNameKey(canonical) ? canonical : raw.nombre,
+    const nombre = equipmentNameKey(raw.nombre) === equipmentNameKey(canonical) && /^[A-ZÁÉÍÓÚÑ]/.test(canonical) ? canonical : raw.nombre;
+    const item = { ...raw, nombre, detalles: nombre !== raw.nombre ? { ...raw.detalles, 'Nombre original Excel': raw.nombre } : raw.detalles,
       cantidad: equipmentUnits(raw.cantidad) };
     if (strongKeys(item).length) {
       const keys = strongKeys(item);
       const matches = identified.filter(previous => strongKeys(previous).some(k => keys.includes(k)));
       if (matches.length > 1 || matches.some(previous => conflicts(previous, item))) {
-        review++; continue;
+        reviewRows.push(item); continue;
       }
       if (matches.length === 1) {
         const previous = matches[0];
-        if (previous.cantidad !== item.cantidad) { review++; continue; }
+        if (previous.cantidad !== item.cantidad) { reviewRows.push(item); continue; }
         Object.assign(previous, Object.fromEntries(Object.entries(item).filter(([, v]) => v !== '' && v != null)));
         duplicates++;
       } else identified.push(item);
@@ -121,9 +122,9 @@ export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], exis
   for (const group of groups.values()) {
     // Identical unidentified rows in different sheets could be repeated stock lists.
     const sheets = new Set(group.map(item => String(item.detalles?.['Hoja origen'] || '')));
-    if (sheets.size > 1) { review += group.length; continue; }
+    if (sheets.size > 1) { reviewRows.push(...group); continue; }
     const cantidad = group.reduce((sum, item) => sum + equipmentUnits(item.cantidad), 0);
-    if (new Set(group.map(item => item.estado)).size > 1) { review += group.length; continue; }
+    if (new Set(group.map(item => item.estado)).size > 1) { reviewRows.push(...group); continue; }
     candidates.push({ ...group[0], cantidad, tipoGestion: cantidad > 1 ? 'lote' : group[0].tipoGestion,
       detalles: { ...group[0].detalles, 'Filas origen': group.map(item => item.detalles?.['Fila origen']).filter(Boolean).join(', ') } });
   }
@@ -136,22 +137,28 @@ export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], exis
     const similar = existingItems.filter(item => signature(item, baseLocation) === signature(imported, baseLocation));
     const matches = exact.length ? exact : keys.length ? similar.filter(item => !strongKeys(item).length) : similar;
     if (matches.length > 1 || matches.some(item => !item.activo || item.estado === 'Baja' || conflicts(item, imported) || used.has(item.id))) {
-      review++; continue;
+      reviewRows.push(imported); continue;
     }
     const existing = matches[0];
+    const sameNameModel = (item: Partial<InventoryItem>) =>
+      equipmentNameKey(item.nombre) === equipmentNameKey(imported.nombre) &&
+      normalize(item.marca) === normalize(imported.marca) && normalize(item.modelo) === normalize(imported.modelo);
+    if (!existing && !keys.length && !imported.ubicacionActual && existingItems.some(sameNameModel)) {
+      reviewRows.push(imported); continue;
+    }
     // An unidentified row cannot safely overwrite a separately tracked individual.
     if (existing && (!keys.length && strongKeys(existing).length || !exact.length && keys.length)) {
-      review++; continue;
+      reviewRows.push(imported); continue;
     }
     // Never assume a partial import is evidence that units have disappeared.
     if (existing && !keys.length && existing.cantidad > equipmentUnits(imported.cantidad)) {
-      review++; continue;
+      reviewRows.push(imported); continue;
     }
     if (existing) used.add(existing.id);
     rows.push({ key: inventoryIdentityKey(imported), imported, existing });
   }
   return { rows, creates: rows.filter(row => !row.existing).length,
-    updates: rows.filter(row => Boolean(row.existing)).length, review, duplicates };
+    updates: rows.filter(row => Boolean(row.existing)).length, review: reviewRows.length, reviewRows, duplicates };
 };
 
 const mergeItem = (existing: InventoryItem | undefined, imported: ImportedInventoryItem, baseLocation: string) => ({
@@ -172,7 +179,7 @@ const mergeItem = (existing: InventoryItem | undefined, imported: ImportedInvent
   responsableActual: existing?.responsableActual || null,
   detalles: { ...(existing?.detalles || {}), ...((imported.detalles as Record<string, unknown>) || {}) },
   observaciones: imported.observaciones || existing?.observaciones || null,
-  activo: true,
+  activo: existing?.activo ?? imported.estado !== 'Baja',
 });
 
 export const applyInventoryImportPlan = async (parkId: string, baseLocation: string, rows: InventoryImportPlanRow[]) => {
