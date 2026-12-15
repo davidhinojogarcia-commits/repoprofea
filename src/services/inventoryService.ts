@@ -796,7 +796,7 @@ export { parkBaseLocation };
  * No aplicar los filtros de la pantalla ni el límite operativo de 2.000 registros.
  * La consulta sigue sometida a las políticas RLS de Supabase.
  */
-export async function listInventoryExportSnapshot(parkId: string) {
+export async function listInventoryExportSnapshot(parkId: string, options: { includeMovements?: boolean } = {}) {
   if (!parkId) throw new Error('Selecciona un parque antes de exportar.');
   const exportedAt = new Date().toISOString();
   const readAll = async (table: string, order: string) => {
@@ -814,7 +814,7 @@ export async function listInventoryExportSnapshot(parkId: string) {
   };
   const [itemRows, movementRows, maintenanceRows, documentRows, shares] = await Promise.all([
     readAll('inventory_items', 'created_at.asc,id.asc'),
-    readAll('inventory_movements', 'created_at.asc,id.asc'),
+    options.includeMovements === false ? Promise.resolve([]) : readAll('inventory_movements', 'created_at.asc,id.asc'),
     readAll('inventory_maintenance', 'created_at.asc,id.asc'),
     readAll('inventory_documents', 'created_at.asc,id.asc'),
     listInventoryParkShares(parkId),

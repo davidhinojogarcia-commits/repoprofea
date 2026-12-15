@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { equipmentType, equipmentNameKey, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
+import { equipmentType, equipmentNameKey, equipmentSummaryType, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
 import { buildInventoryImportPlan } from '../src/lib/inventoryExcelImport';
 import type { InventoryItem } from '../src/services/inventoryService';
 
@@ -34,3 +34,26 @@ assert.equal(buildInventoryImportPlan([raw('Horm.', 4)], [existing], 'Nave').rev
 assert.equal(buildInventoryImportPlan(rows, [{ ...existing, activo: false }], 'Nave').review, 1);
 assert.equal(buildInventoryImportPlan([raw('Horm.', 4), raw('Hormigonera', 4, { detalles: { 'Hoja origen': 'Otra' } })], [], 'Nave').review, 2);
 console.log('Inventory classification and import plan assertions passed.');
+
+for (const [a,b] of [
+  ['Martillo compresor eléctrico','MARTILLOS ELÉCTRICOS: 27Kg.17Kg.11Kg.5Kg.'],
+  ['MOTO SIERRA','Motosierra gasolina'],
+  ['Bandeja compactadora','Bandeja vibrante'],
+  ['BOMBA ACHIQUE AGUA','Bomba de achique'],
+  ['MAQUINA CORTE ASFALTO','Cortadora de juntas'],
+  ['VIBRADOR HORMIGÓN','Vibro hormigón'],
+  ['BATIDORA MEZCLADORA MORTERO','Mezcladora electrica'],
+  ['Montacargas','MONTECARGAS'],
+  ['Cuadro de luz','CUADRO ELECT.'],
+  ['Regla Vibradora fratasadora','REGLA VIBRADORA'],
+]) {
+  assert.equal(equipmentType(a),equipmentType(b),a);
+  assert.equal(equipmentType(equipmentType(a)),equipmentType(a));
+}
+assert.equal(equipmentSummaryType({nombre:'Martillo compresor 11kg',categoria:'Martillo compresor electrico'}),'Martillo eléctrico');
+assert.equal(equipmentSummaryType({nombre:'Amarilla',categoria:'PASARELA'}),'Pasarela');
+assert.equal(equipmentSummaryType({nombre:'Completo europeo',categoria:'ANDAMIOS'}),'Andamio');
+assert.equal(equipmentSummaryType({nombre:'Vallas',categoria:'VALLA LEONERA'}),'Valla leonera');
+assert.notEqual(equipmentType('Autohormigonera'),equipmentType('Hormigonera'));
+assert.notEqual(equipmentType('Valla de cerramiento'),equipmentType('Valla peatonal'));
+assert.deepEqual(summarizeEquipment([raw('MOTO SIERRA',2),raw('Motosierra gasolina',3)]),[{type:'Motosierra',quantity:5}]);
