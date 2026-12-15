@@ -92,6 +92,7 @@ export const analyzeInventoryExcel = async (file: File): Promise<ImportedInvento
 export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], existingItems: InventoryItem[], baseLocation = '') => {
   const groups = new Map<string, ImportedInventoryItem[]>();
   const identified: ImportedInventoryItem[] = [];
+  const blockedKeys = new Set<string>();
   const reviewRows: ImportedInventoryItem[] = [];
   let duplicates = 0;
   for (const raw of detected) {
@@ -102,12 +103,13 @@ export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], exis
     if (strongKeys(item).length) {
       const keys = strongKeys(item);
       const matches = identified.filter(previous => strongKeys(previous).some(k => keys.includes(k)));
-      if (matches.length > 1 || matches.some(previous => conflicts(previous, item))) {
-        reviewRows.push(item); continue;
+      if (keys.some(key => blockedKeys.has(key))) { reviewRows.push(item); keys.forEach(key => blockedKeys.add(key)); continue; }
+      if (matches.length > 1 || matches.some(previous => conflicts(previous, item) || previous.cantidad !== item.cantidad)) {
+        for (const previous of matches) { identified.splice(identified.indexOf(previous), 1); reviewRows.push(previous); strongKeys(previous).forEach(key => blockedKeys.add(key)); }
+        keys.forEach(key => blockedKeys.add(key)); reviewRows.push(item); continue;
       }
       if (matches.length === 1) {
         const previous = matches[0];
-        if (previous.cantidad !== item.cantidad) { reviewRows.push(item); continue; }
         Object.assign(previous, Object.fromEntries(Object.entries(item).filter(([, v]) => v !== '' && v != null)));
         duplicates++;
       } else identified.push(item);
@@ -118,7 +120,7 @@ export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], exis
     }
   }
 
-  const candidates = [...identified];
+  const candidates = identified.filter(item => { if (!strongKeys(item).some(key => blockedKeys.has(key))) return true; reviewRows.push(item); return false; });
   for (const group of groups.values()) {
     // Identical unidentified rows in different sheets could be repeated stock lists.
     const sheets = new Set(group.map(item => String(item.detalles?.['Hoja origen'] || '')));
