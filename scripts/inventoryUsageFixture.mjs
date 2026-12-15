@@ -14,7 +14,7 @@ globalThis.__usage={
  shares:[{participantKey:'user:user-i',userId:'user-i',email:'guest@example.com',displayName:'Lucía Núñez',status:'accepted',isOwner:false},
  {participantKey:'user:user-a',userId:'user-a',email:'owner@example.com',displayName:'Álvaro Prueba',status:'accepted',isOwner:true},
  {participantKey:'invite:pending',userId:'pending',email:'pending@example.com',displayName:'Pendiente',status:'pending',isOwner:false}],
- calls:[],saves:[],uploads:0,hold:false,fail:false,mailCalls:[],mailMode:'ok',
+ calls:[],saves:[],deletes:[],uploads:0,hold:false,fail:false,mailCalls:[],mailMode:'ok',
 };
 const state=globalThis.__usage;
 globalThis.__inventory={
@@ -23,6 +23,7 @@ globalThis.__inventory={
  listInventoryParkInvitations:async()=>[],
  listInventoryParkShares:async(id)=>id===park.id?state.shares:[state.shares[1]],
  listInventoryItems:async(id)=>{state.calls.push('items');return state.items.filter(item=>item.parkId===id).map(item=>({...item}));},
+ deleteInventoryItems:async(parkId,ids,complete)=>{state.deletes.push({parkId,ids,complete});state.items=state.items.filter(i=>i.parkId!==parkId||!ids.includes(i.id));return {deleted:ids.length};},
  uploadInventoryPhotos:async()=>{state.uploads++;return ['park-a/item-a/photo.jpg'];},
  registerInventoryMovement:async(input)=>{state.saves.push({...input});if(state.hold)await new Promise(resolve=>state.release=resolve);if(state.fail)throw Error('Error de guardado simulado');const item=state.items.find(item=>item.id===input.itemId);Object.assign(item,{estado:input.estadoNuevo,ubicacionActual:input.destino,supervisorResponsableId:'user-a',supervisorResponsableNombre:'Álvaro Prueba',responsableActual:['Asignada a obra','En traslado','En uso'].includes(input.estadoNuevo)?input.responsableId:null});},
 };`;
