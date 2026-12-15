@@ -17,6 +17,8 @@ jobs:
           cache: npm
       - name: Install app dependencies
         run: npm install --no-audit --no-fund
+      - name: Inventory deletion authorization boundaries and safeguards
+        run: node scripts/testInventoryDeletion.mjs
       - name: Inventory intelligent import and complete PDF regression
         run: node scripts/runInventorySmartValidation.mjs
       - name: Serverless TypeScript scope and incremental compiler regression
