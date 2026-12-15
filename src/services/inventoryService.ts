@@ -260,7 +260,7 @@ export async function ensureInventoryReady(): Promise<InventoryPark> {
   const visible = await listInventoryParks();
   const own = visible.find(p => p.createdBy === userId);
   if (own) {
-    if (own.nombre === 'Nave logística Antonio Ramos' && own.zona === 'Zona 6') await seedInventoryIfEmpty(own.id);
+    // An empty park is intentional. Never restore the old seed on navigation.
     return own;
   }
 
@@ -415,6 +415,52 @@ export async function saveInventoryItem(parkId: string, item: Partial<InventoryI
 export async function softDeleteInventoryItem(itemId: string) {
   const userId = await currentUserId();
   await supabase.query('inventory_items', { method: 'PATCH', query: `id=eq.${encodeURIComponent(itemId)}`, body: { activo: false, estado: 'Baja', updated_by: userId } });
+}
+
+// Permanent deletion uses the existing park-scoped DELETE RLS policy (responsable).
+// Never queue irreversible mutations or silently treat an empty response as success.
+export async function deleteInventoryItems(parkId: string, itemIds: string[], complete = false) {
+  const validId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  const ids = [...new Set(itemIds)];
+  if (!validId(parkId) || !ids.length || ids.some(id => !validId(id))) throw new Error('Selección de inventario no válida.');
+  const userId = await currentUserId();
+  if (offlineNow()) throw new Error('La eliminación definitiva requiere conexión.');
+  // A queued creation or movement must not resurrect or modify a deleted item.
+  if ((await listOfflineOperations(userId)).length) throw new Error('Sincroniza primero los cambios pendientes antes de eliminar equipos.');
+  const parkFilter = 'park_id=eq.' + encodeURIComponent(parkId);
+  const liveIds: string[] = [];
+  if (complete) {
+    for (let offset=0; offset<=100000; offset+=500) {
+      const page = await supabase.query('inventory_items', {
+        query: parkFilter+'&select=id&order=id.asc&limit=500&offset='+offset, networkOnly:true,
+      });
+      if (!Array.isArray(page)) throw new Error('No se pudo verificar el inventario actual.');
+      liveIds.push(...page.map((row:any)=>String(row.id)));
+      if (page.length<500) break;
+      if (offset===100000) throw new Error('El parque supera el límite seguro de borrado.');
+    }
+    const selected = new Set(ids);
+    if (liveIds.length!==ids.length || liveIds.some(id=>!selected.has(id))) {
+      throw new Error('El inventario ha cambiado. Actualiza el parque y confirma de nuevo.');
+    }
+  }
+  let confirmed = 0;
+  try {
+    for (let offset=0; offset<ids.length; offset+=40) {
+      const chunk = ids.slice(offset,offset+40);
+      const rows = await supabase.query('inventory_items', {
+        method:'DELETE', query:parkFilter+'&id=in.('+chunk.join(',')+')&select=id',
+        prefer:'return=representation', networkOnly:true,
+      });
+      const expected = new Set(chunk);
+      const returned = new Set<string>(Array.isArray(rows) ? rows.map((row:any)=>String(row.id)).filter((id:string)=>expected.has(id)) : []);
+      confirmed += returned.size;
+      if (returned.size!==chunk.length) throw new Error('El servidor no ha confirmado todos los equipos. Comprueba los permisos y el inventario actualizado.');
+    }
+  } catch (error) {
+    throw new Error('Eliminación no completada. '+confirmed+' de '+ids.length+' fichas confirmadas. Actualiza el inventario antes de repetir. '+(error instanceof Error?error.message:''));
+  }
+  return { deleted:confirmed };
 }
 
 export async function listInventoryMovements(parkId: string): Promise<InventoryMovement[]> {
