@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { equipmentType, equipmentNameKey, equipmentSummaryType, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
-import { buildInventoryImportPlan } from '../src/lib/inventoryExcelImport';
+import { buildInventoryImportPlan, resolveInventoryReview } from '../src/lib/inventoryExcelImport';
 import type { InventoryItem } from '../src/services/inventoryService';
 
 const raw = (nombre: string, cantidad = 1, extra: Record<string, unknown> = {}) => ({
@@ -75,3 +75,13 @@ const missing=buildInventoryImportPlan([summary('Hormigonera',18),summary('Gener
 assert.equal(missing.reconciliation.find(r=>r.type==='Generador')?.status,'solo resumen');
 assert.equal(missing.rows.length,1);
 console.log('PASS workbook summary reconciliation, no double count, mismatch and summary-only.');
+
+const uncertain=raw('Fila sin identificar',1,{detalles:{'Hoja origen':'Detalle','Revisión necesaria':'Cantidad dudosa'}});
+const assisted=buildInventoryImportPlan([summary('Hormigonera',18),raw('Hormigonera',16),uncertain],[]);
+assert.equal(assisted.reviewRows.length,1);
+assert.throws(()=>resolveInventoryReview(assisted,[],[],[]));
+assert.throws(()=>resolveInventoryReview(assisted,[{action:'new',item:uncertain}],[],['Hormigonera']));
+const resolved=resolveInventoryReview(assisted,[{action:'new',item:{...uncertain,nombre:'Hormigonera',cantidad:2}}],[],['Hormigonera']);
+assert.equal(resolved.reduce((n,r)=>n+(r.imported.cantidad||0),0),18);
+assert.equal(resolveInventoryReview(assisted,[{action:'duplicate',item:uncertain}],[],['Hormigonera']).length,1);
+console.log('PASS manual review decisions.');
