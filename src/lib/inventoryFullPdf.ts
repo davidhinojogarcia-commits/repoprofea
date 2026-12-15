@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { equipmentType, equipmentUnits } from './inventoryEquipmentTypes';
 import type {
-  InventoryPark, InventoryParkShare, InventoryItem, InventoryMovement,
+  InventoryPark, InventoryParkShare, InventoryItem,
   InventoryMaintenance, InventoryDocument,
 } from '../services/inventoryService';
 import { applyInstitutionalPdfStandard, applyPdfCopyrightStamp, renderInstitutionalReportHeader, renderInstitutionalSectionTitle } from './exportUtils';
@@ -10,7 +10,6 @@ import { applyInstitutionalPdfStandard, applyPdfCopyrightStamp, renderInstitutio
 type Snapshot = {
   exportedAt: string;
   items: InventoryItem[];
-  movements: InventoryMovement[];
   maintenance: InventoryMaintenance[];
   documents: InventoryDocument[];
   shares: InventoryParkShare[];
@@ -28,28 +27,30 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
   const subtitle = `${park.zona} · ${park.nombre}`;
   const pageHeader = () => renderInstitutionalReportHeader(pdf,title,subtitle,{subtitle:'DESARROLLO LOCAL · GESTIÓN DE FONDOS PROFEA'});
   pageHeader();
-  let y = 45;
-  const newPage = () => { pdf.addPage(); pageHeader(); y = 45; };
+  let y = 43;
+  const newPage = () => { pdf.addPage(); pageHeader(); y = 43; };
   const section = (name: string) => {
-    if(y>250)newPage();
-    y=renderInstitutionalSectionTitle(pdf,name,y,{x:14,width:182});
+    if(y>254)newPage();
+    y=renderInstitutionalSectionTitle(pdf,name,y,{x:14,width:182,compact:true});
   };
   const table = (head: string[], body: (string|number)[][], sizes?: Record<number,{cellWidth:number}>) => {
+    pdf.setCharSpace(0);
     autoTable(pdf,{
       startY:y,
       head:[head],
       body:body.length?body:[['Sin registros',...head.slice(1).map(()=>'-')]],
       theme:'grid',
-      styles:{fontSize:7.1,cellPadding:2,overflow:'linebreak',valign:'top'},
+      styles:{fontSize:7.1,cellPadding:{top:0.65,bottom:0.65,left:1.35,right:1.35},overflow:'linebreak',valign:'top',lineWidth:0.12},
       headStyles:{fillColor:blue,textColor:255,fontStyle:'bold'},
       alternateRowStyles:{fillColor:[241,247,252]},
       columnStyles:sizes,
-      margin:{top:45,left:14,right:14,bottom:19},
+      margin:{top:43,left:14,right:14,bottom:19},
       rowPageBreak:'avoid',
       showHead:'everyPage',
-      didDrawPage:(data)=>{if(data.pageNumber>1)pageHeader();},
+      willDrawPage:(data)=>{if(data.pageNumber>1)pageHeader(); pdf.setCharSpace(0);},
+      willDrawCell:()=>{pdf.setCharSpace(0);},
     });
-    y=((pdf as any).lastAutoTable?.finalY||y+15)+7;
+    y=((pdf as any).lastAutoTable?.finalY||y+15)+4;
   };
 
   // Page 1 (and continuation pages if necessary): quantities, not record counts.
@@ -92,72 +93,67 @@ export function buildInventoryParkFullPdf(park: InventoryPark, snapshot: Snapsho
     a.codigo.localeCompare(b.codigo,'es',{numeric:true}) || a.id.localeCompare(b.id));
   const names=new Map(snapshot.items.map(i=>[i.id,[i.codigo,i.nombre].filter(Boolean).join(' · ')]));
   const shareNames=new Map(snapshot.shares.filter(s=>s.userId).map(s=>[s.userId!,s.displayName]));
-  const field=(label:string,value:unknown)=>label+': '+str(value);
-  table(['Identificación','Datos técnicos','Situación y asignación','Observaciones y detalles'],sortedItems.map(i=>[
-    [
+  const field=(label:string,value:unknown)=>value == null || value === '' || value === '-' ? '' : label+': '+str(value);
+  const linesOf=(parts:string[])=>parts.filter(Boolean).join('\n') || '-';
+  const inline=(parts:string[])=>parts.filter(Boolean).join(' · ');
+  table(['Equipo / identificación','Ud.','Datos técnicos','Estado y ubicación','Asignación / fechas','Observaciones / detalles'],sortedItems.map(i=>[
+    linesOf([
       i.nombre + (isActive(i)?'':' (BAJA)'),
       field('Código',i.codigo),
       field('Tipo',equipmentType(i.nombre)),
       field('Categoría',i.categoria),
-      field('Cantidad (ud.)',equipmentUnits(i.cantidad)),
-      field('Gestión',i.tipoGestion==='lote'?'Lote':'Individual'),
-    ].join('\n'),
-    [
-      field('Marca',i.marca),
-      field('Modelo',i.modelo),
-      field('Nº de serie',i.numeroSerie),
+      i.tipoGestion==='lote'?'Lote':'Individual',
+    ]),
+    equipmentUnits(i.cantidad),
+    linesOf([
+      inline([field('Marca',i.marca),field('Modelo',i.modelo)]),
+      field('Serie',i.numeroSerie),
       field('Matrícula',i.matricula),
-    ].join('\n'),
-    [
-      field('Estado',i.estado),
-      field('Activo',isActive(i)?'Sí':'No'),
-      field('Ubicación',i.ubicacionActual),
-      field('Obra (referencia)',i.obraActualId),
-      field('Responsable de uso',i.responsableActual ? shareNames.get(i.responsableActual) || i.responsableActual : null),
+    ]),
+    linesOf([
+      i.estado,
+      i.ubicacionActual,
+      field('Obra (ref.)',i.obraActualId),
+    ]),
+    linesOf([
+      field('Responsable',i.responsableActual ? shareNames.get(i.responsableActual) || i.responsableActual : null),
       field('Supervisor',i.supervisorResponsableNombre || (i.supervisorResponsableId ? shareNames.get(i.supervisorResponsableId) || i.supervisorResponsableId : null)),
       field('Alta',fmt(i.createdAt)),
       field('Actualización',fmt(i.updatedAt)),
-    ].join('\n'),
-    [
-      field('Observaciones',i.observaciones),
+    ]),
+    linesOf([
+      field('Obs.',i.observaciones),
       ...Object.entries(i.detalles || {}).map(([key,value])=>field(key,value)),
-    ].join('\n'),
-  ]),{0:{cellWidth:47},1:{cellWidth:35},2:{cellWidth:53},3:{cellWidth:47}});
+    ]),
+  ]),{0:{cellWidth:40},1:{cellWidth:10},2:{cellWidth:31},3:{cellWidth:34},4:{cellWidth:34},5:{cellWidth:33}});
 
-  newPage();
   section('3. Identificación del parque');
   table(['Dato','Información'],[
     ['Zona',park.zona],['Parque',park.nombre],['Descripción',str(park.descripcion)],
     ['Coordinación del parque',str(park.coordinatorEmail)],
     ['Titularidad del acceso',park.isOwned===false?'Parque compartido':'Parque propio'],
     ['Registros activos',active.length],['Registros de baja',inactive.length],
-    ['Movimientos',snapshot.movements.length],['Mantenimientos',snapshot.maintenance.length],['Documentos',snapshot.documents.length],
+    ['Mantenimientos',snapshot.maintenance.length],['Documentos',snapshot.documents.length],
   ],{0:{cellWidth:55}});
   section('4. Supervisores y personas con acceso');
   table(['Nombre','Rol','Acceso','Titular'],snapshot.shares.map(s=>[
     s.displayName,s.role,s.status==='accepted'?'Aceptado':'Pendiente',s.isOwner?'Sí':'No',
   ]));
-  section('5. Histórico de movimientos y cambios de estado registrados');
-  table(['Fecha','Equipo','Movimiento','Origen / destino','Responsable'],snapshot.movements.slice().sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).map(m=>[
-    fmt(m.createdAt),names.get(m.itemId)||m.itemId,m.tipo,
-    `${m.origen||'-'} → ${m.destino||'-'}${m.estadoAnterior||m.estadoNuevo?` · ${m.estadoAnterior||'-'} / ${m.estadoNuevo||'-'}`:''}`,
-    str(m.createdByName||m.createdBy||m.responsableId),
-  ]),{0:{cellWidth:30},1:{cellWidth:41},2:{cellWidth:28},3:{cellWidth:62},4:{cellWidth:21}});
-  section('6. Mantenimientos y revisiones');
+  section('5. Mantenimientos y revisiones');
   table(['Equipo','Tipo','Fecha','Próxima revisión','Proveedor / técnico','Observaciones'],snapshot.maintenance.map(m=>[
     names.get(m.itemId)||m.itemId,m.tipo,m.fecha,str(m.proximaRevision),
     [m.proveedor,m.mechanicName].filter(Boolean).join(' · ')||'-',str(m.observaciones),
   ]));
-  section('7. Documentación registrada');
+  section('6. Documentación registrada');
   table(['Equipo','Documento','Archivo','Emisión','Caducidad'],snapshot.documents.map(d=>[
     names.get(d.itemId)||d.itemId,d.documentType,d.fileName,str(d.issueDate),str(d.expiryDate),
   ]));
 
   if(y>248)newPage();
-  section('8. Alcance y advertencias de trazabilidad');
+  section('7. Alcance del inventario');
   pdf.setFontSize(8);
   pdf.setTextColor(60,72,88);
-  const note='El documento refleja los datos y acontecimientos conservados por GestionProfea hasta el momento de exportación. No acredita acontecimientos previos al alta del sistema ni modificaciones que no se hayan registrado en el historial. Los documentos adjuntos se inventarían por referencia, sin incorporar automáticamente su contenido íntegro.';
+  const note='El documento refleja el inventario registrado a la fecha de corte. No incluye el histórico de movimientos, que sigue disponible en la aplicación. La documentación adjunta se relaciona por referencia.';
   const lines=pdf.splitTextToSize(note,182);
   pdf.text(lines,14,y);
   applyInstitutionalPdfStandard(pdf);
