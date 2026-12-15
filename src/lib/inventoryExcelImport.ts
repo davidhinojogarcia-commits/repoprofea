@@ -18,9 +18,10 @@ const strongKeys = (item: Partial<InventoryItem>) => [
   ['CODIGO', normalize(item.codigo)],
 ].filter(([, value]) => value).map(([field, value]) => field + ':' + value);
 
+const technicalSignature=(item:Partial<InventoryItem>)=>JSON.stringify(Object.entries(item.detalles||{}).filter(([k])=>/^Excel · /i.test(k)&&/potencia|capacidad|caudal|medidas|dimension|longitud|voltaje|peso|diametro|color|material/i.test(k)).map(([k,v])=>[normalize(k),normalize(v)]).sort());
 const signature = (item: Partial<InventoryItem>, baseLocation = '') =>
   [equipmentNameKey(item.nombre), normalize(item.marca), normalize(item.modelo),
-    normalize(item.ubicacionActual || baseLocation)].join('|');
+    normalize(item.ubicacionActual || baseLocation),technicalSignature(item)].join('|');
 
 export const inventoryIdentityKey = (item: Partial<InventoryItem>) =>
   strongKeys(item)[0] || 'FIRMA:' + signature(item);
@@ -124,10 +125,11 @@ export const buildInventoryImportPlan = (detected: ImportedInventoryItem[], exis
   const plan = summaryOnly ? buildDetailedInventoryImportPlan(summaryRows, existingItems,baseLocation) : detailPlan;
   const existingSummary = existingItems.filter(item=>item.activo && item.estado!=='Baja' && isInventorySummaryRow(item));
   const differences = reconciliation.filter(row=>row.status!=='cuadra');
+  const summaryCandidates=summaryOnly?[]:summaryRows.filter(item=>item.detalles?.['Revisión necesaria']||reconciliation.some(r=>r.type===equipmentSummaryType(item)&&r.status==='solo resumen')).map(item=>({...item,detalles:{...item.detalles,'Revisión necesaria':'Partida de resumen sin detalle confirmado; importar solo si representa existencias adicionales. '+String(item.detalles?.['Revisión necesaria']||'')}}));
   return {...plan, reconciliation, summaryOnly, summaryRowCount:summaryRows.length,
     existingSummaryCount:existingSummary.length, discrepancies:differences.length,
-    review:plan.review + (!summaryOnly?differences.length:0),
-    reviewRows:plan.reviewRows,
+    review:plan.review + (!summaryOnly?differences.length:0)+summaryCandidates.length,
+    reviewRows:[...plan.reviewRows,...summaryCandidates],
   };
 };
 
@@ -153,7 +155,9 @@ const buildDetailedInventoryImportPlan = (detected: ImportedInventoryItem[], exi
       }
       if (matches.length === 1) {
         const previous = matches[0];
+        const previousDetails=previous.detalles;
         Object.assign(previous, Object.fromEntries(Object.entries(item).filter(([, v]) => v !== '' && v != null)));
+        previous.detalles={...previousDetails,...item.detalles,'Registros originales Excel':[...(Array.isArray(previousDetails?.['Registros originales Excel'])?previousDetails['Registros originales Excel']:[previousDetails||{}]),item.detalles||{}]};
         duplicates++;
       } else identified.push(item);
     } else {
@@ -171,7 +175,7 @@ const buildDetailedInventoryImportPlan = (detected: ImportedInventoryItem[], exi
     const cantidad = group.reduce((sum, item) => sum + equipmentUnits(item.cantidad), 0);
     if (new Set(group.map(item => item.estado)).size > 1) { reviewRows.push(...group); continue; }
     candidates.push({ ...group[0], cantidad, tipoGestion: cantidad > 1 ? 'lote' : group[0].tipoGestion,
-      detalles: { ...group[0].detalles, 'Filas origen': group.map(item => item.detalles?.['Fila origen']).filter(Boolean).join(', ') } });
+      detalles: { ...group[0].detalles, 'Filas origen': group.map(item => item.detalles?.['Fila origen']).filter(Boolean).join(', '), ...(group.length>1?{'Registros originales Excel':group.map(item=>item.detalles||{})}:{}) } });
   }
 
   const rows: InventoryImportPlanRow[] = [];

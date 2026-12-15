@@ -71,6 +71,27 @@ const types: [string, RegExp][] = [
   ['Andamio', /^andamios?\b/],
   ['Puntal', /^puntal(?:es)?\b/],
 ];
+export const knownEquipmentType = (value:unknown):string|null => {
+  const clean=normalizeEquipmentText(value);
+  return types.find(([label])=>normalizeEquipmentText(label)===clean)?.[0] || types.find(([,pattern])=>pattern.test(clean))?.[0] || null;
+};
+export function recognizeInventoryEquipment(name:unknown,sheet:unknown,category:unknown,description:unknown) {
+  const original=String(name??'').trim();
+  const normalized=normalizeEquipmentText(original);
+  const primary=knownEquipmentType(original);
+  const context=[sheet,category,description].map(knownEquipmentType).filter((t):t is string=>Boolean(t));
+  const distinct=[...new Set(context)];
+  const generic= /^(?:horm|hormig|mart|martillo|valla|bomba|maquina|equipo|herramienta|material|sin identificar|fila sin identificar)(?:\s|$)/.test(normalized);
+  const compatible=(a:string,b:string)=>a===b||(a==='Martillo'&&b.startsWith('Martillo '))||(a==='Valla'&&b.startsWith('Valla '));
+  if(primary&&distinct.some(t=>!compatible(primary,t)&&!compatible(t,primary))) return {type:primary,name:original,reason:'El nombre y el contexto apuntan a tipos de equipo diferentes: '+[primary,...distinct].join(' / ')};
+  const type=primary&&generic?distinct.find(t=>compatible(primary,t)&&t!==primary)||primary:primary|| (distinct.length===1?distinct[0]:null);
+  if(!type)return {type:null,name:original||'Fila sin identificar',reason:'No se identifica con seguridad el tipo de herramienta'};
+  if(!primary&&distinct.length>1)return {type,name:original||type,reason:'Hay varios tipos de equipo posibles'};
+  if(!primary&&!generic&&original)return {type,name:type,reason:'El nombre original no coincide claramente con el tipo sugerido por la hoja o categoría'};
+  const suffix=primary?normalized.replace(types.find(([label,pattern])=>label===primary&&pattern.test(normalized))?.[1]||/$^/,'').trim():'';
+  const display=primary&&suffix&&!generic?original:type;
+  return {type,name:display,reason:undefined};
+}
 export const equipmentType = (name: unknown): string => {
   const clean = normalizeEquipmentText(name);
   const canonical = types.find(([label]) => normalizeEquipmentText(label) === clean);

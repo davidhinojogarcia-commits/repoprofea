@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { equipmentType, equipmentNameKey, equipmentSummaryType, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
+import * as XLSX from 'xlsx';
+import handler from '../api/inventory-analyze-excel';
+import { recognizeInventoryEquipment, equipmentType, equipmentNameKey, equipmentSummaryType, summarizeEquipment } from '../src/lib/inventoryEquipmentTypes';
 import { buildInventoryImportPlan, resolveInventoryReview } from '../src/lib/inventoryExcelImport';
 import type { InventoryItem } from '../src/services/inventoryService';
 
@@ -85,3 +87,29 @@ const resolved=resolveInventoryReview(assisted,[{action:'new',item:{...uncertain
 assert.equal(resolved.reduce((n,r)=>n+(r.imported.cantidad||0),0),18);
 assert.equal(resolveInventoryReview(assisted,[{action:'duplicate',item:uncertain}],[],['Hormigonera']).length,1);
 console.log('PASS manual review decisions.');
+
+assert.equal(recognizeInventoryEquipment('HORM.','Hormigoneras','','').name,'Hormigonera');
+assert.ok(recognizeInventoryEquipment('HORM.','Bombas de achique','','').reason);
+assert.ok(recognizeInventoryEquipment('XYZ','','','').reason);
+assert.equal(missing.reviewRows.length,1);
+assert.equal(missing.reviewRows[0].nombre,'Generador');
+const technical=buildInventoryImportPlan([raw('Hormigonera',1,{detalles:{'Hoja origen':'Detalle','Excel · Capacidad [2]':'250 L'}}),raw('Hormigonera',1,{detalles:{'Hoja origen':'Detalle','Excel · Capacidad [2]':'300 L'}})],[]);
+assert.equal(technical.rows.length,2);
+console.log('PASS contextual recognition and technical field separation.');
+
+const workbook=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet([['Nombre','Marca','Modelo','Nº serie','Caudal','Potencia','Tipo','Campo extra'],['Bomba de achique','Prinze','Vortex','30863-004','900 l/min','1,5 CV','Limpias','dato especial']]),'BOMBA DE ACHIQUE');
+XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet([['Nombre','Cantidad','Capacidad'],['HORM.',2,'250 L']]),'Hormigoneras');
+let payload:any;let status=0;
+handler({method:'POST',body:{filename:'test.xlsx',fileBase64:XLSX.write(workbook,{bookType:'xlsx',type:'base64'})}},{status(n:number){status=n;return this;},json(v:any){payload=v;return this;}});
+assert.equal(status,200);
+assert.equal(payload.items.length,2);
+const pump=payload.items[0];
+assert.equal(pump.cantidad,1);
+assert.equal(pump.numeroSerie,'30863-004');
+assert.equal(pump.detalles['Excel · Caudal [5]'],'900 l/min');
+assert.equal(pump.detalles['Excel · Campo extra [8]'],'dato especial');
+assert.equal(pump.detalles['Revisión necesaria'],undefined);
+assert.equal(payload.items[1].nombre,'Hormigonera');
+assert.equal(payload.items[1].cantidad,2);
+console.log('PASS real XLSX parser fixture, technical columns and source values.');
