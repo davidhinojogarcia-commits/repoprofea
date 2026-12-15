@@ -7,9 +7,10 @@ const types: [string, RegExp][] = [
   ['Autohormigonera', /^auto ?hormigoneras?\b/],
   ['Hormigonera', /^(?:horm|hormig|hormigoneras?|mezcladoras? de hormigon)\b/],
   ['Martillo eléctrico', /^mart(?:illo)?s? compresor(?:es)? elec(?:trico)?s?\b/],
-  ['Taladro percutor', /^martillos? taladros?\b/],
+  ['Taladro', /^martillos? taladros?\b/],
   ['Martillo eléctrico', /^(?:mart(?:illo)?s? (?:elec(?:trico)?s?|electricos?|demo(?:ledor)?(?:es)?|percutor(?:es)?)|picadoras? electricas?|martillos? demoledores?)\b/],
-  ['Martillo neumático', /^mart(?:illo)?s? (?:neum(?:atico)?s?|compresor(?:es)?)\b/],
+  ['Martillo neumático', /^mart(?:illo)?s? neum(?:atico)?s?\b/],
+  ['Martillo compresor', /^mart(?:illo)?s? compresor(?:es)?\b/],
   ['Martillo', /^martillos?\b/],
   ['Amoladora / radial', /^(?:rad(?:ial)?(?:es)?|amol(?:adora)?s?|esmeriladoras?)\b/],
   ['Taladro', /^(?:taladros?|talad|tal)\b/],
@@ -49,6 +50,7 @@ const types: [string, RegExp][] = [
   ['Mesa de corte con agua', /^(?:mesas? (?:de )?corte (?:con )?agua|maquinas? de agua corte)\b/],
   ['Mesa de corte de madera', /^mesas? (?:de )?corte (?:de )?madera\b/],
   ['Contenedor / caseta de obra', /^(?:contenedor(?:es)?|casetas? de obras?)\b/],
+  ['Valla leonera', /^vallas? leoneras?\b/],
   ['Valla peatonal', /^vallas? (?:corte )?peatonal(?:es)?\b/],
   ['Valla de cerramiento', /^vallas? (?:de )?cerramiento\b/],
   ['Valla', /^vallas?\b/],
@@ -71,7 +73,8 @@ const types: [string, RegExp][] = [
 ];
 export const equipmentType = (name: unknown): string => {
   const clean = normalizeEquipmentText(name);
-  if (types.some(([label]) => normalizeEquipmentText(label) === clean)) return types.find(([label]) => normalizeEquipmentText(label) === clean)![0];
+  const canonical = types.find(([label]) => normalizeEquipmentText(label) === clean);
+  if (canonical) return canonical[0];
   return types.find(([, pattern]) => pattern.test(clean))?.[0] || clean || 'Sin identificar';
 };
 // For matching, preserve trailing specifications, not just the broad family.
@@ -85,11 +88,21 @@ export const equipmentUnits = (value: unknown): number => {
   const n = Number(value ?? 1);
   return Number.isSafeInteger(n) && n > 0 ? n : 1;
 };
-export const summarizeEquipment = (items: readonly { nombre: string; cantidad: number; activo: boolean; estado: string }[]) => {
+// Category disambiguation is restricted to confirmed inventory names; it does not change item identity.
+export const equipmentSummaryType = (item: { nombre: string; categoria?: string }): string => {
+  const name = normalizeEquipmentText(item.nombre);
+  const category = normalizeEquipmentText(item.categoria);
+  if (category === 'pasarela' && /^(amarilla|cuadrada|bandillas)$/.test(name)) return 'Pasarela';
+  if (category === 'andamios' && name === 'completo europeo') return 'Andamio';
+  if (category === 'valla leonera' && /^vallas?$/.test(name)) return 'Valla leonera';
+  if (category === 'martillo compresor electrico' && /^martillos? compresor\b/.test(name)) return 'Martillo eléctrico';
+  return equipmentType(item.nombre);
+};
+export const summarizeEquipment = (items: readonly { nombre: string; categoria?: string; cantidad: number; activo: boolean; estado: string }[]) => {
   const counts = new Map<string, number>();
   for (const item of items) {
     if (!item.activo || item.estado === 'Baja') continue;
-    const type = equipmentType(item.nombre);
+    const type = equipmentSummaryType(item);
     counts.set(type, (counts.get(type) || 0) + equipmentUnits(item.cantidad));
   }
   return Array.from(counts, ([type, quantity]) => ({ type, quantity }))
