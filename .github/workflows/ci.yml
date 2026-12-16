@@ -17,6 +17,10 @@ jobs:
           cache: npm
       - name: Install app dependencies
         run: npm install --no-audit --no-fund
+      - name: Project planning and SQL isolation
+        run: |
+          node --import tsx scripts/testProjectControl.ts
+          node scripts/testProjectControlSql.mjs
       - name: Inventory deletion authorization boundaries and safeguards
         run: |
           node scripts/testInventoryDeletion.mjs
@@ -121,6 +125,10 @@ jobs:
           # The Azure Ubuntu mirror stalled package downloads on hosted runners.
           printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt
           npx playwright install --with-deps chromium webkit
+      - name: Project control browser smoke (Chromium + WebKit)
+        run: |
+          node scripts/testProjectControlBrowser.mjs
+          BROWSER_ENGINE=webkit node scripts/testProjectControlBrowser.mjs
       - name: Touch worker recovery and PDF placement smoke (Chromium + WebKit)
         run: |
           node scripts/testSignatureEditorLayeringBrowser.mjs

@@ -1,0 +1,9 @@
+import {getSessionUser,supabase} from '../lib/supabase';
+import type {Project} from '../lib/project/domain';
+const table='project_control';
+const requireOwner=async(owner:string)=>{if((await getSessionUser())?.id!==owner)throw new Error('Sesión de proyecto no válida.');};
+const filter=(owner:string,obra:string)=>`owner_id=eq.${encodeURIComponent(owner)}&obra=eq.${encodeURIComponent(obra)}`;
+export async function loadProject(owner:string,obra:string){await requireOwner(owner);const rows=await supabase.query(table,{query:`${filter(owner,obra)}&select=revision,data&limit=1`,fresh:true,networkOnly:true});return (rows?.[0]||null) as {revision:number;data:Project}|null;}
+export async function saveProject(owner:string,obra:string,revision:number,data:Project){await requireOwner(owner);const rows=await supabase.query(table,{method:revision?'PATCH':'POST',query:revision?`${filter(owner,obra)}&revision=eq.${revision}&select=revision`: 'select=revision',body:revision?{revision:revision+1,data}:{owner_id:owner,obra,revision:1,data},prefer:'return=representation',networkOnly:true});if(rows?.length!==1)throw new Error('El proyecto cambió en otro dispositivo. Recargue antes de guardar.');return Number(rows[0].revision);}
+export async function archiveProjectSource(owner:string,id:string,file:File){await requireOwner(owner);const path=`${owner}/${id}/${file.name.replace(/[^\p{L}\p{N}._-]/gu,'_')}`;const r=await supabase.storage.from('project-originals').upload(path,file,{upsert:false});if(r.error)throw r.error;return path;}
+export async function openProjectSource(owner:string,path:string){await requireOwner(owner);if(!path.startsWith(`${owner}/`))throw new Error('Archivo ajeno al proyecto.');const r=await supabase.storage.from('project-originals').download(path);if(r.error)throw r.error;return r.data;}
