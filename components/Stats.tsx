@@ -1,20 +1,23 @@
 import React, { useState, useMemo } from 'react';
 import { 
-  Users, GraduationCap, CalendarClock, Briefcase, Building2, BarChart3, Filter, 
+  Users, GraduationCap, CalendarClock, Building2, BarChart3, Filter,
   Calendar, History, MapPin, FileText, TrendingUp, LineChart as LineChartIcon,
-  BarChart2, AreaChart as AreaChartIcon, Sparkles, Layers, List, CalendarDays,
+  BarChart2, AreaChart as AreaChartIcon, Sparkles, Layers, CalendarDays,
   Clock, RotateCcw, Check
 } from 'lucide-react';
 import { 
   ResponsiveContainer, AreaChart, Area, BarChart, Bar, LineChart, Line, 
   XAxis, YAxis, Tooltip, CartesianGrid 
 } from 'recharts';
-import { StatsData } from '../types';
+import { LaborBudgetChart } from './LaborBudgetChart';
+import { Person, StatsData } from '../types';
 import { MultiSearchableDropdown } from './MultiSearchableDropdown';
 import { PageHeader } from './ui/PageHeader';
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from '../constants';
 
 interface StatsProps {
+  owner:string;
+  people:Person[];
   stats: StatsData;
   filterMode: 'origen' | 'fechas' | 'mes_actual' | 'ano_actual' | string;
   setFilterMode: (mode: 'origen' | 'fechas' | 'mes_actual' | 'ano_actual') => void;
@@ -74,7 +77,7 @@ const CustomObraTooltip = ({ active, payload }: any) => {
 };
 
 export const Stats: React.FC<StatsProps> = ({ 
-  stats, 
+  owner, people, stats,
   filterMode, 
   setFilterMode, 
   startDate, 
@@ -89,7 +92,6 @@ export const Stats: React.FC<StatsProps> = ({
   onExportStatsSummaryPDF
 }) => {
   const [chartType, setChartType] = useState<'area' | 'bar' | 'line'>('area');
-  const [quincenaViewMode, setQuincenaViewMode] = useState<'chart' | 'list'>('chart');
 
   const registeredObras = useMemo(() => Array.from(new Map(
     (savedObras || [])
@@ -649,80 +651,10 @@ export const Stats: React.FC<StatsProps> = ({
         )}
       </div>
 
-      {/* Desglose de Quincenas y Obras */}
+      {/* Mano de obra y contratación */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {/* Desglose por Quincena - Hitos */}
-        <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col h-full">
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="text-slate-800 dark:text-slate-100 text-sm font-bold flex items-center uppercase tracking-wider">
-              <Briefcase className="w-4 h-4 mr-2 text-brand-primary dark:text-blue-400" /> Hitos por Quincena
-            </h3>
-
-            {/* View Mode Toggle for Quincenas */}
-            <div className="flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-              <button
-                type="button"
-                onClick={() => setQuincenaViewMode('chart')}
-                className={`p-1 rounded text-xs font-semibold transition-all cursor-pointer ${
-                  quincenaViewMode === 'chart' 
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs' 
-                    : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title="Gráfica"
-              >
-                <BarChart2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setQuincenaViewMode('list')}
-                className={`p-1 rounded text-xs font-semibold transition-all cursor-pointer ${
-                  quincenaViewMode === 'list' 
-                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-xs' 
-                    : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title="Lista"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1">
-            {quincenaChartData.length > 0 ? (
-              quincenaViewMode === 'chart' ? (
-                <div className="w-full h-56 pt-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={quincenaChartData} margin={{ top: 5, right: 10, left: -25, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="2 2" vertical={false} stroke="#94a3b8" strokeOpacity={0.15} />
-                      <XAxis dataKey="shortName" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
-                      <Tooltip content={<CustomTrendTooltip />} />
-                      <Bar dataKey="registros" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1 custom-scrollbar">
-                  {quincenaChartData.map((item) => (
-                    <div key={item.name} className="flex justify-between items-center bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-100 dark:border-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-                      <span className="text-slate-700 dark:text-slate-300 font-medium text-sm">{item.name}</span>
-                      <div className="flex items-center gap-3">
-                        <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold">
-                          {item.porcentaje}%
-                        </span>
-                        <span className="bg-white dark:bg-slate-900 text-brand-primary dark:text-blue-400 text-xs font-bold px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 shadow-xs">
-                          {item.registros}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : (
-              <p className="text-slate-500 dark:text-slate-400 text-sm italic text-center py-8">No hay datos disponibles</p>
-            )}
-          </div>
-        </div>
+        <LaborBudgetChart key={owner} owner={owner} people={people} works={registeredObras}
+          selected={obraFilter} mode={filterMode} start={startDate} end={endDate}/>
 
         {/* Desglose por Obra con barras de progreso y Recharts */}
         <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col h-full">

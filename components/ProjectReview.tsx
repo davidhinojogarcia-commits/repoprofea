@@ -19,7 +19,7 @@ export function ProjectReview({project,read,analyse,update}:Props){
  return <div className="space-y-3 my-4 text-sm">
  <label className="block font-semibold">PDF original<select className={input} value={source.id} onChange={e=>select(e.target.value)}>{pdfs.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
  <button className={BUTTON_SECONDARY} onClick={()=>analyse(source)}>Reanalizar memoria y planos</button>
- <p>El análisis conserva las partidas, las contrataciones y las mediciones manuales. Guarda los cambios para conservar la revisión.</p>
+ <p>El análisis conserva las partidas, las contrataciones y las mediciones manuales. La revisión se guarda automáticamente.</p>
  <div className="rounded-xl bg-slate-100 dark:bg-slate-800 p-3 space-y-2">
  <strong>Comparación del proyecto</strong>
  <p>{quantities.size} partidas con cantidad de plano detectada · {untested.length} pendientes de cotejo cuantitativo.</p>
