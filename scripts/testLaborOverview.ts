@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {emptyProject,type LaborLine} from '../src/lib/project/domain';
+import {laborOverview,laborPeriod} from '../src/lib/project/laborOverview';
+import type {Person} from '../types';
+const line:LaborLine={id:'a',category:'Peón',qualified:false,count:2,duration:15,unit:'day',rate:100,source:'test'};
+const row={...emptyProject(),obra:'A',start:'2026-01-01',end:'2026-12-31',labor:[line],approvedAmount:1200,confirmedIds:['1','2','3'],excludedIds:['5']};
+const people=['1','2','3','4','5','6'].map(id=>({id,obra:'A',categoria:'Peon',periodoInicio:id==='2'?'2026-03-01':'2026-02-01',periodoFin:id==='2'?'2026-03-15':'2026-02-15',ownerId:id==='3'?'other':'me'})) as unknown as Person[];
+const range=laborPeriod('fechas','2026-02-03','2026-02-06','2026-02-10');
+const result=laborOverview(row,people,'me',range);
+assert.equal(result.budget,120000);
+assert.deepEqual(result.totals,{spent:60000,committed:300000,period:40000,missing:1,pending:2,confirmed:2});
+assert.equal(laborOverview({...row,start:''},people,'me',range).totals,null);
+assert.equal(laborOverview({...row,approvedAmount:null},people,'me',range).budget,300000);
+assert.equal(laborOverview({...row,labor:[]},people,'me',range).totals?.missing,3);
+assert.equal(laborPeriod('fechas','2026-02-15','','2026-02-10').invalid,true);
+assert.equal(laborPeriod('mes_actual','','','2026-02-10').from,'2026-02-01');
+console.log('PASS Resumen de mano de obra · fechas, titular, presupuesto, contratos futuros, exclusiones y tarifas');

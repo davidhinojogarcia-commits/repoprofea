@@ -2257,7 +2257,7 @@ function App() {
                 />
               ) : (
                 <Suspense fallback={<ViewLoadingFallback />}>
-                <Stats
+                <Stats owner={authenticatedUser.id} people={people}
                   stats={stats}
                   filterMode={statsFilterMode}
                   setFilterMode={setStatsFilterMode}
@@ -2336,7 +2336,7 @@ function App() {
           {activeView === 'estadisticas' && (
             <div className="max-w-6xl mx-auto">
               <Suspense fallback={<ViewLoadingFallback />}>
-              <Stats 
+              <Stats owner={authenticatedUser.id} people={people}
                 stats={stats} 
                 filterMode={statsFilterMode}
                 setFilterMode={setStatsFilterMode}
