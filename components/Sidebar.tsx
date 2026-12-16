@@ -1,9 +1,9 @@
 import React from 'react';
-import { LayoutDashboard, UserPlus, Users, Menu, ChevronLeft, Settings, Trash2, Camera, Calendar, CalendarDays, HardHat, BriefcaseBusiness, ShieldCheck, LogOut, Loader2, Files, Wrench, ClipboardCheck } from 'lucide-react';
+import { LayoutDashboard, UserPlus, Users, Menu, ChevronLeft, Settings, Trash2, Camera, Calendar, CalendarDays, HardHat, BriefcaseBusiness, ShieldCheck, LogOut, Loader2, Files, Wrench, ClipboardCheck, FolderOpen } from 'lucide-react';
 import { useAuthShell } from './AuthGate';
 import { APP_BUILD, APP_VERSION } from '../src/lib/appVersion';
 
-export type ViewMode = 'dashboard' | 'calendario' | 'registro' | 'sae' | 'directorio' | 'estadisticas' | 'configuracion' | 'papelera' | 'citas' | 'subcontratas' | 'prevencion' | 'documentacion_obra' | 'documentacion_encargados' | 'inventario' | 'administracion' | 'actas_visitas' | 'partes_avisos';
+export type ViewMode = 'dashboard' | 'proyecto' | 'calendario' | 'registro' | 'sae' | 'directorio' | 'estadisticas' | 'configuracion' | 'papelera' | 'citas' | 'subcontratas' | 'prevencion' | 'documentacion_obra' | 'documentacion_encargados' | 'inventario' | 'administracion' | 'actas_visitas' | 'partes_avisos';
 
 interface SidebarProps {
   activeView: ViewMode;
@@ -58,6 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Contratación',
       items: [
         { id: 'dashboard', label: 'Resumen', icon: LayoutDashboard },
+        { id: 'proyecto', label: 'Proyecto', icon: FolderOpen },
         { id: 'sae', label: 'Selección', icon: BriefcaseBusiness },
         { id: 'directorio', label: 'Directorio', icon: Users },
         { id: 'registro', label: 'Nuevo Registro', icon: UserPlus },
@@ -99,6 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Sigue estos pasos',
       items: [
         { id: 'dashboard', label: 'Menú inicial', subtitle: 'Vuelve aquí si tienes dudas', icon: LayoutDashboard },
+        { id: 'proyecto', label: 'Proyecto', subtitle: 'Mano de obra y control de obra', icon: FolderOpen },
         { id: 'sae', label: '1. Selección SAE', subtitle: 'Empieza aquí para contratar', icon: BriefcaseBusiness },
         { id: 'directorio', label: '2. Trabajadores', subtitle: 'Revisa datos y documentos', icon: Users },
         { id: 'registro', label: '3. Añadir trabajador', subtitle: 'Alta manual si la necesitas', icon: UserPlus },

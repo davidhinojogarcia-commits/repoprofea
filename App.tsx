@@ -38,6 +38,7 @@ const GestionCitas = lazy(() => import('./components/GestionCitas').then(module 
 const CalendarioIntegrado = lazy(() => import('./components/CalendarioIntegrado').then(module => ({ default: module.CalendarioIntegrado })));
 const SubcontratasSection = lazy(() => import('./components/SubcontratasSection').then(module => ({ default: module.SubcontratasSection })));
 const SaeSection = lazy(() => import('./components/SaeSection').then(module => ({ default: module.SaeSection })));
+const ProjectControl = lazy(() => import('./components/ProjectControl').then(module => ({ default: module.ProjectControl })));
 const InventorySection = lazy(() => import('./components/InventorySection').then(module => ({ default: module.InventorySection })));
 const PreventionSection = lazy(() => import('./components/PreventionSection').then(module => ({ default: module.PreventionSection })));
 const AdminPanel = lazy(() => import('./components/AdminPanel').then(module => ({ default: module.AdminPanel })));
@@ -117,6 +118,7 @@ const ensureUniquePersonIds = (list: Person[]): Person[] => {
 type InterfaceMode = 'guided' | 'full';
 
 const GUIDED_VIEW_CONTEXT: Partial<Record<ViewMode, { step: string; title: string; help: string }>> = {
+  proyecto: { step: 'Proyecto', title: 'Control de proyecto', help: 'Planifica jornales y revisa las mediciones y los materiales.' },
   sae: { step: 'Paso 1 de 6', title: 'Selección SAE', help: 'Selecciona trabajadores y prepara la contratación.' },
   partes_avisos: {step:'Seguimiento de obra',title:'Partes y avisos',help:'Revisa hechos y comunicaciones sin sanciones automáticas.'},
   directorio: { step: 'Paso 2 de 6', title: 'Trabajadores', help: 'Revisa datos, documentación e historial.' },
@@ -158,7 +160,9 @@ function App() {
     return 'light';
   });
 
+  const [projectOpened,setProjectOpened] = useState(false);
   const [activeView, setActiveView] = useState<ViewMode>(()=>new URLSearchParams(window.location.search).has('parts')?'documentacion_obra':'dashboard');
+  useEffect(()=>{if(activeView==='proyecto')setProjectOpened(true);},[activeView]);
   const [documentationEntry,setDocumentationEntry]=useState<{view:'actas_visitas'|'partes_avisos';worksite?:string;request:number}|undefined>(()=>new URLSearchParams(window.location.search).has('parts')?{view:'partes_avisos',request:0}:undefined);
   useEffect(() => {
     const openVisit = (event: Event) => {const worksite=String((event as CustomEvent).detail?.worksite || '');setDocumentationEntry(previous=>({view:'actas_visitas',worksite,request:(previous?.request||0)+1}));setActiveView('documentacion_obra');};
@@ -247,7 +251,7 @@ function App() {
     setInterfaceMode(nextMode);
     if (
       nextMode === 'guided' &&
-      !['dashboard', 'registro', 'directorio', 'citas', 'documentacion_obra', 'documentacion_encargados', 'actas_visitas', 'partes_avisos', 'subcontratas', 'prevencion', 'inventario', 'sae'].includes(activeView)
+      !['dashboard', 'proyecto', 'registro', 'directorio', 'citas', 'documentacion_obra', 'documentacion_encargados', 'actas_visitas', 'partes_avisos', 'subcontratas', 'prevencion', 'inventario', 'sae'].includes(activeView)
     ) {
       setActiveView('dashboard');
       window.dispatchEvent(new CustomEvent('profea:navigate', { detail: { view: 'dashboard' } }));
@@ -2367,6 +2371,7 @@ function App() {
             <Suspense fallback={<ViewLoadingFallback />}><WorksiteDocumentationPortal initialDocumentView="actas_visitas" initialWorksite={documentationEntry?.worksite} accountId={authenticatedUser.id} partsUnread={partsUnread}/></Suspense>
           )}
 
+          {(projectOpened || activeView === 'proyecto') && <div hidden={activeView !== 'proyecto'}><Suspense fallback={<ViewLoadingFallback/>}><ProjectControl key={authenticatedUser.id} owner={authenticatedUser.id} savedObras={savedObras} people={people}/></Suspense></div>}
           {activeView === 'inventario' && (
             <Suspense fallback={<ViewLoadingFallback />}>
               <InventorySection savedObras={savedObras} />
