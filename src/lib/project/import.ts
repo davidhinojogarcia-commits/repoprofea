@@ -1,8 +1,10 @@
+import {extractEvidence,type Evidence} from './compare';
+import {parseReport,type Report} from './report';
 import {categoryKey, norm, numberES, uid, type LaborLine, type Part, type Resource} from './domain';
-export type ImportedProject = {labor:LaborLine[];parts:Part[];approvedAmount:number|null;approvedJornals:number|null;months:number|null;notes:string[]};
+export type ImportedProject = {evidence?:Evidence[];report?:Report;labor:LaborLine[];parts:Part[];approvedAmount:number|null;approvedJornals:number|null;months:number|null;notes:string[]};
 const result=():ImportedProject=>({labor:[],parts:[],approvedAmount:null,approvedJornals:null,months:null,notes:[]});
 const numberToken=/\d+(?:\.\d{3})*(?:,\d+)?|\d+(?:\.\d+)?/g;
-const nums=(s:string)=>Array.from(s.matchAll(numberToken), m=>numberES(m[0]));
+const nums=(s:string)=>Array.from(s.matchAll(numberToken), m=>numberES(m[0].replace(/\.(?=\d{3}(?:\.|$))/g,"")));
 export function parseSummary(text:string,file:string):ImportedProject {
  const ret=result();let page='';let section=false;let qual=true;
  for(const row of text.split(/\r?\n/)){const s=norm(row);if(s.includes('[pagina')){page=row.trim();section=false;}if(s.includes('resumen mano de obra')){section=true;qual=!s.includes('no cualificada');continue;}
@@ -42,7 +44,12 @@ export function parseBc3(text:string,file:string):ImportedProject{const ret=resu
  if(!ret.parts.length)ret.notes.push('BC3 sin estructura de capítulos y partidas reconocible.');return ret;}
 /** Only accept explicit tabular rows; never infer dimensions from drawings or unstructured text. */
 export function parseTechnicalText(text:string,file:string):ImportedProject {
- const ret=parseSummary(text,file);const resources=new Map<string,Resource[]>();let section:'budget'|'decomposition'|'other'='other';let page='',chapter='',current='';
+ const ret=parseSummary(text,file);
+ ret.evidence=extractEvidence(text);
+ const report=parseReport(text,file,ret);
+ if(report)ret.report=report;
+ if(ret.parts.length)return ret;
+ const resources=new Map<string,Resource[]>();let section:'budget'|'decomposition'|'other'='other';let page='',chapter='',current='';
  const unit=String.raw`(?:m[²³23]|m|ml|ud(?:s)?\.?|u|kg|t|h|l|día|d[ií]as|mes|pa)`;
  const numeric=String.raw`[-+]?\d[\d.,]*`;
  const rowPattern=new RegExp(String.raw`^([\w.-]{2,40})\s+(${unit})\s+(.+?)\s+(${numeric})\s+(${numeric})\s+(${numeric})\s*€?\s*$`,'i');
@@ -53,4 +60,4 @@ export function parseTechnicalText(text:string,file:string):ImportedProject {
  for(const [code,rows] of resources){const parts=ret.parts.filter(x=>x.code===code);if(parts.length===1)parts[0].resources.push(...rows);else ret.notes.push(`Descompuesto PDF ${code}: no se puede asociar de forma inequívoca (${rows.length} recursos).`);}
  if(ret.parts.length)ret.notes.push('Partidas PDF reconocidas en filas tabulares explícitas. Contraste con el presupuesto y use BC3/Excel para mediciones y descompuestos completos.');else ret.notes.push('No se han extraído partidas tabulares del PDF; use BC3 o Excel para el presupuesto completo.');return ret;
 }
-export async function readProjectFile(file:File,onProgress:(message:string)=>void):Promise<ImportedProject>{const ext=file.name.split('.').pop()?.toLowerCase();if(ext==='bc3'){const bytes=new Uint8Array(await file.arrayBuffer());let text=new TextDecoder('utf-8').decode(bytes);if(text.includes('\ufffd'))text=new TextDecoder('windows-1252').decode(bytes);return parseBc3(text,file.name);}if(['xls','xlsx','csv'].includes(ext||'')){const XLSX=await import('xlsx');const book=XLSX.read(await file.arrayBuffer(),{type:'array'});return parseSheets(book.SheetNames.map(name=>({name,rows:XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,defval:''}) as unknown[][]})),file.name);}const {extractClientDocumentText}=await import('../clientDocumentText');const doc=await extractClientDocumentText(file,onProgress);return parseTechnicalText(doc.text,file.name);}
+export async function readProjectFile(file:File,onProgress:(message:string)=>void):Promise<ImportedProject>{const ext=file.name.split('.').pop()?.toLowerCase();if(ext==='bc3'){const bytes=new Uint8Array(await file.arrayBuffer());let text=new TextDecoder('utf-8').decode(bytes);if(text.includes('\ufffd'))text=new TextDecoder('windows-1252').decode(bytes);return parseBc3(text,file.name);}if(['xls','xlsx','csv'].includes(ext||'')){const XLSX=await import('xlsx');const book=XLSX.read(await file.arrayBuffer(),{type:'array'});return parseSheets(book.SheetNames.map(name=>({name,rows:XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,defval:''}) as unknown[][]})),file.name);}const {extractClientDocumentText}=await import('../clientDocumentText');const doc=await extractClientDocumentText(file,onProgress,{projectLayout:true});return parseTechnicalText(doc.text,file.name);}

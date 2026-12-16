@@ -1,3 +1,4 @@
+import {projectLines} from './project/layout';
 import { createWorker } from 'tesseract.js';
 import { rememberPdfPageOcr } from './pdfOcrCache';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -13,7 +14,7 @@ const normalize = (value: string) => value
   .replace(/\s+/g, ' ')
   .trim();
 
-const setupPdfJs = async () => {
+export const setupPdfJs = async () => {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -78,7 +79,7 @@ const textItemsToLines = (items: any[]) => {
 export async function extractClientDocumentText(
   file: File,
   onProgress?: (message: string) => void,
-  options: { forceOcr?: boolean; ocrScale?: number } = {},
+  options: { projectLayout?:boolean; forceOcr?: boolean; ocrScale?: number } = {},
 ): Promise<ClientExtractedDocument> {
   const lower = file.name.toLowerCase();
   const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
@@ -97,7 +98,7 @@ export async function extractClientDocumentText(
       onProgress?.(`Leyendo texto del PDF · página ${pageNumber}/${pdf.numPages}…`);
       const page = await pdf.getPage(pageNumber);
       const content = await readPdfTextContent(page);
-      const text = textItemsToLines(content.items);
+      const text = (options.projectLayout && projectLines(content.items)) || textItemsToLines(content.items);
       if (text) nativePages.push(`[PÁGINA ${pageNumber}]\n${text}`);
     }
 
