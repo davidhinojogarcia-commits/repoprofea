@@ -195,6 +195,8 @@ async function serialize(table: string, value: DatabaseRecord) {
     return {
       codigo: value.codigo || value.code || "",
       nombre: value.nombre || value.name || value.obra || "",
+      ...(value.tituloProyecto !== undefined ? { titulo_proyecto: value.tituloProyecto } : {}),
+      ...(value.proyectoImportado !== undefined ? { proyecto_importado: value.proyectoImportado } : {}),
       municipio: value.municipio || "",
       descripcion: value.descripcion || value.description || "",
       empresa: value.empresa || "",
@@ -345,6 +347,8 @@ function hydrate(row: any, table: string): any {
       id: row.id,
       codigo: row.codigo,
       nombre: row.nombre,
+      tituloProyecto: row.titulo_proyecto,
+      proyectoImportado: row.proyecto_importado,
       municipio: row.municipio,
       descripcion: row.descripcion,
       empresa: row.empresa,
