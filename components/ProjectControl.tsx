@@ -5,10 +5,8 @@ import {FileUp,FolderOpen,Save,Download,CalendarDays,Users,HardHat,Plus,Trash2,R
 import type {Person} from '../types';
 import {BUTTON_PRIMARY,BUTTON_SECONDARY} from '../constants';
 import {audit,candidateContracts,categoryKey,emptyProject,lineCents,lineJornals,materials,minRatio,money,replanConfirmed,scheduleWarnings,sumLabor,uid,type Project,type Source,type LaborLine,type Part,type Resource} from '../src/lib/project/domain';
-import {readProjectRevision,archiveProjectSource,loadProject,openProjectSource,saveProject} from '../src/services/projectControlService';
+import {readProjectRevision,archiveProjectSource,loadProject,loadProjectWorkIdentity,openProjectSource,saveProject} from '../src/services/projectControlService';
 import {projectIdentity} from '../src/lib/workProjectIdentity';
-import {supabase} from '../src/lib/supabase';
-import {reportOperationalError} from '../src/lib/operationalLog';
 const panel='rounded-2xl border border-slate-200 bg-white p-4 dark:bg-slate-900 dark:border-slate-700';
 const field='w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100';
 const fmt=(n:number)=>n.toLocaleString('es-ES',{maximumFractionDigits:4});
@@ -37,10 +35,10 @@ export function ProjectControl({owner,savedObras,people,onLock}:{onLock?:(locked
    setWorkCode('');
    if(!obra){setBusy('');return}
    setBusy('Cargando proyecto…');
-   const master = supabase.query('obras',{query:`select=nombre,codigo,titulo_proyecto&nombre=eq.${encodeURIComponent(obra)}&owner_id=eq.${encodeURIComponent(owner)}&limit=1`}).then(rows=>rows?.[0]).catch(error=>{reportOperationalError('No se pudo consultar la ficha de obra:',error);return undefined;});
+   const master = loadProjectWorkIdentity(owner,obra);
    Promise.all([loadProject(owner,obra),master]).then(([record,row])=>{
      if(id!==requestId.current)return;
-     const identity=projectIdentity(row?{nombre:row.nombre,codigo:row.codigo,tituloProyecto:row.titulo_proyecto}:undefined,obra);
+     const identity=projectIdentity(row?{nombre:row.nombre,codigo:row.codigo??undefined,tituloProyecto:row.titulo_proyecto??undefined}:undefined,obra);
      setWorkCode(identity.code);
      const next=record?{...emptyProject(),...record.data}:emptyProject();
      const existing=projectIdentity({nombre:next.title});
