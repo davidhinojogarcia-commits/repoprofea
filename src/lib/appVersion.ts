@@ -1,12 +1,13 @@
 declare const __APP_BUILD__: string;
 
-export const APP_VERSION = '1.25.0';
+export const APP_VERSION = '1.25.1';
 export const APP_RELEASE_DATE = '22/12/2026';
 export const APP_BUILD = typeof __APP_BUILD__ === 'string' && __APP_BUILD__
   ? __APP_BUILD__.slice(0, 7)
   : 'local';
 
 export const APP_RELEASE_NOTES = [
+  'Obras: código independiente del título del proyecto, importación revisable y edición de título sin alterar los vínculos históricos.',
   'Anualidades PROFEA con asignación por obra, selección de convocatoria y consulta histórica.',
   'Proyecto: guardado automático, recuperación de versiones y seguimiento del gasto de mano de obra por obra en Resumen.',
   'Proyecto: importación de presupuestos PDF, comparación de memoria y planos, medición calibrada y detección de paños rectangulares.',
