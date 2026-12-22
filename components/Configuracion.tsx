@@ -211,6 +211,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     telefono: string;
     municipio: string;
     id?: string;
+    proyectoCampos: Record<string,string>;
   } | null>(null);
 
   useEffect(() => {
@@ -759,6 +760,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
 
   const handleDeleteItem = async (itemToDelete: string) => {
     if (!currentTab) return;
+    if (activeTab === "obras" && people.some(p=>workKey(p.obra)===workKey(itemToDelete))) {setToast?.({message:"No se puede eliminar una obra con trabajadores vinculados. Conserva el histórico.",type:"error"});setDeletingItem(null);return;}
     if (activeTab === "obras") {
       const master = obrasMaestras.find((item) => item.nombre === itemToDelete);
       if (master?.id) await deleteDocument("obras", master.id);
@@ -908,14 +910,6 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
         });
       return;
     }
-    if (!recurso.trim()) {
-      if (setToast)
-        setToast({
-          message: "El nombre del Recurso Preventivo no puede estar vacío.",
-          type: "error",
-        });
-      return;
-    }
     if (
       trimmedNombre.toLowerCase() !== obra.toLowerCase() &&
       savedObras.some((o) => o!==obra && workKey(o)===workKey(trimmedNombre))
@@ -944,6 +938,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       municipio: editingObraRecurso.municipio.trim(),
       recursoPreventivo: recurso.trim(),
       recursoPreventivoCategoria: categoria.trim(),
+      recursoPreventivoPendiente: !recurso.trim(),
+      proyectoImportado: {...(master.proyectoImportado || {}),campos:editingObraRecurso.proyectoCampos},
     });
     setObrasMaestras((prev) =>
       prev.map((item) =>
@@ -954,6 +950,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
               municipio: editingObraRecurso.municipio.trim(),
               recursoPreventivo: recurso.trim(),
               recursoPreventivoCategoria: categoria.trim(),
+              recursoPreventivoPendiente: !recurso.trim(),
+              proyectoImportado: {...(item.proyectoImportado || {}),campos:editingObraRecurso.proyectoCampos},
             }
           : item,
       ),
@@ -1007,6 +1005,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
 
   const handleBulkDelete = async () => {
     if (!currentTab) return;
+    if (activeTab === "obras" && selectedItems.some(obra=>people.some(p=>workKey(p.obra)===workKey(obra)))) {setToast?.({message:"No se pueden eliminar obras con trabajadores vinculados.",type:"error"});return;}
     if (activeTab === "obras") {
       const selectedWorks = obrasMaestras.filter((item) =>
         selectedItems.includes(item.nombre),
@@ -2599,6 +2598,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                                     setEditingObraRecurso({
                                       obra,
                                       nombre: obra,
+                                      proyectoCampos: {...(obrasMaestras.find(item=>item.nombre===obra)?.proyectoImportado?.campos || {})},
                                       id: obrasMaestras.find(
                                         (item) => item.nombre === obra,
                                       )?.id,
@@ -2702,6 +2702,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                       onSubmit={handleSaveEditObraRecurso}
                       className="space-y-4"
                     >
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"><p className="text-sm font-bold">Datos importados del proyecto</p>{Object.entries(editingObraRecurso.proyectoCampos).map(([key,value])=><label key={key} className="block text-xs capitalize">{key}<input className="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" value={value} onChange={e=>setEditingObraRecurso({...editingObraRecurso,proyectoCampos:{...editingObraRecurso.proyectoCampos,[key]:e.target.value}})} /><button type="button" className="text-rose-600 underline mt-1" onClick={()=>{const fields={...editingObraRecurso.proyectoCampos};delete fields[key];setEditingObraRecurso({...editingObraRecurso,proyectoCampos:fields})}}>Eliminar dato</button></label>)}</div>
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
                           Municipio
