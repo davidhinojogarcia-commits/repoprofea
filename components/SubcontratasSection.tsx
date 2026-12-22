@@ -1,3 +1,5 @@
+import {workKey} from '../src/lib/programYears';
+import { ProgramContext,useWorkMatch } from './ProgramYears';
 import { reportOperationalError } from '../src/lib/operationalLog';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import ModalPortal from './ModalPortal';
@@ -187,6 +189,9 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
   }, [subcontratistas, selectedSubId]);
 
   // Filtered subcontractors by Obra & Search
+  const matchesProgram=useWorkMatch();
+  const program=React.useContext(ProgramContext);
+  const [newProgramYear,setNewProgramYear]=useState(program?.scope.year||'');
   const filteredSubcontratistas = useMemo(() => {
     return subcontratistas.filter(sub => {
       const matchesObra = selectedObra === 'todas' || sub.obra === selectedObra;
@@ -196,18 +201,18 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
         sub.cif.toLowerCase().includes(term) ||
         sub.actividadGremio.toLowerCase().includes(term) ||
         sub.obra.toLowerCase().includes(term);
-      return matchesObra && matchesSearch;
+      return matchesProgram(sub.obra) && matchesObra && matchesSearch;
     });
-  }, [subcontratistas, selectedObra, searchTerm]);
+  }, [subcontratistas, selectedObra, searchTerm,matchesProgram]);
 
   // Available obras for selector
   const allObrasList = useMemo(() => {
     const set = new Set<string>(savedObras);
     subcontratistas.forEach(s => {
-      if (s.obra) set.add(s.obra);
+      if (s.obra && matchesProgram(s.obra)) set.add(s.obra);
     });
     return Array.from(set);
-  }, [savedObras, subcontratistas]);
+  }, [savedObras, subcontratistas,matchesProgram]);
 
   // Compliance statistics by Obra based on uploaded documents
   const obrasComplianceStats = useMemo(() => {
@@ -737,7 +742,7 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
   };
 
   // Add a new obra to the catalog
-  const handleAddNewObra = (nameToAdd?: string, recursoToAdd?: string, categoriaToAdd?: string) => {
+  const handleAddNewObra = async (nameToAdd?: string, recursoToAdd?: string, categoriaToAdd?: string) => {
     const name = (nameToAdd || newObraInput).trim();
     const recurso = (recursoToAdd || newObraRecurso).trim();
     const categoria = (categoriaToAdd || newObraCategoria).trim() || 'Encargado de Obra';
@@ -749,9 +754,17 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
       onToast('El campo Recurso Preventivo es obligatorio.', 'error');
       return;
     }
-    if (allObrasList.some(o => o.toLowerCase() === name.toLowerCase())) {
+    if ((program?.works || allObrasList).some(o => workKey(o)===workKey(name))) {
       onToast('Ya existe una obra registrada con ese nombre.', 'error');
       return;
+    }
+    if(program){
+      if(!program.data.years.includes(newProgramYear)||program.data.closed.includes(newProgramYear)){
+        onToast('Elige una convocatoria abierta en Configuración → Obras.', 'error');return;
+      }
+      if(!await program.save({assigned:{...program.data.assigned,[workKey(name)]:newProgramYear}})){
+        onToast('No se pudo guardar la convocatoria de la obra.', 'error');return;
+      }
     }
     const updated = [...savedObras, name];
     persistObrasList(updated);
@@ -793,7 +806,10 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
       onToast('El nombre del Recurso Preventivo es obligatorio.', 'error');
       return;
     }
-    if (trimmedNew !== oldName && allObrasList.some(o => o.toLowerCase() === trimmedNew.toLowerCase())) {
+    if(program?.data.assigned[workKey(oldName)]&&workKey(trimmedNew)!==workKey(oldName)){
+      onToast('Conserva el código para mantener el histórico de la obra.', 'error');return;
+    }
+    if (trimmedNew !== oldName && (program?.works||allObrasList).some(o=>o!==oldName&&workKey(o)===workKey(trimmedNew))) {
       onToast('Ya existe otra obra con ese nombre.', 'error');
       return;
     }
@@ -2596,6 +2612,10 @@ export const SubcontratasSection: React.FC<SubcontratasSectionProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   Añadir Nueva Obra al Catálogo
+                  {program&&<select required value={newProgramYear} aria-label="Anualidad PROFEA de la obra" onChange={e=>setNewProgramYear(e.target.value)} className="block rounded-lg border p-2 dark:bg-slate-900">
+                    <option value="">Anualidad PROFEA</option>
+                    {program.data.years.filter(y=>!program.data.closed.includes(y)).map(y=><option key={y}>{y}</option>)}
+                  </select>}
                 </label>
                 <span className="text-[11px] text-blue-700 dark:text-blue-400 font-medium">
                   Incluye Recurso Preventivo para el Reporte Técnico PDF

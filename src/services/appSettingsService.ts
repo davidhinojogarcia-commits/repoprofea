@@ -54,6 +54,7 @@ export interface TrainingProviderEntry extends TrainingProviderSettings {
 }
 
 export interface AppBusinessSettings {
+  programYears?: import('../lib/programYears').ProgramYears;
   savedObras: string[];
   savedLugares: string[];
   savedSitios: string[];
@@ -278,6 +279,7 @@ export async function loadAppBusinessSettings(): Promise<AppBusinessSettings> {
   const remote = rows?.[0]?.settings?.app;
   if (remote && typeof remote === 'object') {
     const normalized = normalize(remote);
+    normalized.programYears = rows?.[0]?.settings?.programYears;
     if (generation === cacheGeneration) {
       supervisorCache = normalized.supervisor;
       technicianCache = normalized.technician;
@@ -291,7 +293,7 @@ export async function loadAppBusinessSettings(): Promise<AppBusinessSettings> {
   if (typeof navigator === 'undefined' || navigator.onLine) {
     await saveAppBusinessSettings(defaults);
   }
-  return defaults;
+  return {...defaults,programYears:rows?.[0]?.settings?.programYears};
 }
 
 export async function saveAppBusinessSettings(patch: Partial<AppBusinessSettings>): Promise<void> {

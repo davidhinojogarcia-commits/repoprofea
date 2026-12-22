@@ -1,3 +1,5 @@
+import { workKey } from '../src/lib/programYears';
+import { ProgramContext, useWorkMatch } from './ProgramYears';
 import { saveSaeAlignmentDefault } from '../src/services/saeAlignmentPreferences';
 import { reportOperationalError } from '../src/lib/operationalLog';
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -98,6 +100,8 @@ const norm = (v: string) =>
     .trim()
     .toLowerCase();
 const workIdentity = (value: string) => {
+  const key=workKey(value);
+  if (/^\d{5}(GR|EE)$/.test(key)) return key.slice(0,5)+' '+key.slice(5);
   const raw = norm(value).replace(/[._\-/:]+/g, " ");
   const code = raw.match(/\b(\d{5})\b/)?.[1] || "";
   const compact = raw.replace(/\s+/g, "");
@@ -144,6 +148,9 @@ const loadPdfLib = async () =>
 
 export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
   const { supervisorName } = useAuthShell();
+  const matchesProgram=useWorkMatch();
+  const program=React.useContext(ProgramContext);
+  const inProgram=(n:SaeNeed)=>matchesProgram(n.codigoObra||n.obra||"");
   const [needs, setNeeds] = useState<SaeNeed[]>([]);
   const [selectedNeedId, setSelectedNeedId] = useState(() =>
     typeof window !== "undefined"
@@ -296,7 +303,7 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
   };
 
   const refresh = async (needId = selectedNeedId) => {
-    const next = await listSaeNeeds();
+    const next = (await listSaeNeeds()).filter(inProgram);
     setNeeds(next);
     const resolved =
       needId && next.some((n) => n.id === needId) ? needId : next[0]?.id || "";
@@ -324,7 +331,8 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
   };
   useEffect(() => {
     let cancelled = false;
-    void listSaeNeeds().then(next => {
+    void listSaeNeeds().then(all => {
+      const next=all.filter(inProgram);
       if (cancelled) return;
       setNeeds(next);
       setSelectedNeedId(current => current && next.some(need => need.id === current) ? current : next[0]?.id || '');
@@ -384,7 +392,7 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
     };
   }, []);
   useEffect(() => {
-    if (!selectedNeedId) return;
+    if (!selectedNeedId || !selectedNeed) return;
     let cancelled = false;
     void syncSaeFortnightCodes(selectedNeedId).then(async states => {
       const [r, c] = await Promise.all([
@@ -406,9 +414,9 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
         onToast(e.message || "No se pudo cargar la solicitud de mano de obra.", "error"),
       );
     return () => { cancelled = true; };
-  }, [selectedNeedId]);
+  }, [selectedNeedId,selectedNeed?.id]);
   useEffect(() => {
-    if (!selectedNeedId) return;
+    if (!selectedNeedId || !selectedNeed) return;
     let cancelled = false;
     let loading = false;
     const reload = async () => {
@@ -425,7 +433,7 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
     window.addEventListener('focus', reload);
     document.addEventListener('visibilitychange', visible);
     return () => { cancelled = true; window.removeEventListener('focus', reload); document.removeEventListener('visibilitychange', visible); };
-  }, [selectedNeedId]);
+  }, [selectedNeedId,selectedNeed?.id]);
   useEffect(() => {
     setReturnedReportIds([]);
     const selected = needs.find(need => need.id === selectedNeedId);
@@ -621,6 +629,8 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
   const saveNeed = async () => {
     if (!needForm.obra.trim() || !needForm.mes.trim())
       return onToast("Indique obra y mes.", "error");
+    if(!matchesProgram(needForm.codigoObra||needForm.obra)||program?.isClosed(needForm.codigoObra||needForm.obra))
+      return onToast("Selecciona una obra abierta dentro de la convocatoria elegida.", "error");
     const cats = needForm.categorias.filter(
       (c) =>
         c.categoria.trim() &&
@@ -1026,6 +1036,7 @@ export const SaeSection: React.FC<SaeSectionProps> = ({ people, onToast }) => {
       );
       const canonicalWork =
         workIdentity(configuredMatch || "") || detectedIdentity;
+      if (program?.isClosed(canonicalWork)||!matchesProgram(canonicalWork)) throw new Error("La obra no está abierta en la selección actual.");
       if (!canonicalWork) {
         throw new Error(
           "No se ha podido asociar el candidato a una obra configurada con código y tipo (por ejemplo 11002 GR). Revise Configuración → Obras.",

@@ -16,7 +16,7 @@ function Metric({label,value}:{label:string;value:string}){return <div className
 const newLabor=():LaborLine=>({id:uid(),category:'Peón',qualified:false,count:1,duration:15,unit:'day',rate:0,source:'Manual'});
 const newPart=():Part=>({id:uid(),chapter:'',code:'',name:'',unit:'ud',quantity:0,price:0,executed:0,planQuantity:null,planReference:'',source:'Manual',resources:[]});
 const newResource=():Resource=>({code:'',name:'',unit:'ud',yield:0,kind:'material',source:'Manual'});
-export function ProjectControl({owner,savedObras,people}:{owner:string;savedObras:string[];people:Person[]}){const obras=useMemo(()=>[...new Set(savedObras.filter(Boolean))].sort(),[savedObras]);const [obra,setObra]=useState('');const [tab,setTab]=useState<'labor'|'work'>('labor');const [view,setView]=useState('');const [p,setP]=useState<Project>(emptyProject);const [revision,setRevision]=useState(0);const [ready,setReady]=useState(false);const [dirty,setDirty]=useState(false);const [busy,setBusy]=useState('');const [message,setMessage]=useState('');const [error,setError]=useState('');const [planNotes,setPlanNotes]=useState<string[]>([]);const [search,setSearch]=useState('');const [expanded,setExpanded]=useState<string|null>(null);const requestId=useRef(0);const fileRef=useRef<HTMLInputElement>(null);
+export function ProjectControl({owner,savedObras,people,onLock}:{onLock?:(locked:boolean)=>void;owner:string;savedObras:string[];people:Person[]}){const obras=useMemo(()=>[...new Set(savedObras.filter(Boolean))].sort(),[savedObras]);const [obra,setObra]=useState('');const [tab,setTab]=useState<'labor'|'work'>('labor');const [view,setView]=useState('');const [p,setP]=useState<Project>(emptyProject);const [revision,setRevision]=useState(0);const [ready,setReady]=useState(false);const [dirty,setDirty]=useState(false);const [busy,setBusy]=useState('');const [message,setMessage]=useState('');const [error,setError]=useState('');const [planNotes,setPlanNotes]=useState<string[]>([]);const [search,setSearch]=useState('');const [expanded,setExpanded]=useState<string|null>(null);const requestId=useRef(0);const fileRef=useRef<HTMLInputElement>(null);
  const [saving,setSaving]=useState(false);
  const [saveError,setSaveError]=useState('');
  const [savedAt,setSavedAt]=useState('');
@@ -85,6 +85,10 @@ export function ProjectControl({owner,savedObras,people}:{owner:string;savedObra
    if(dirty&&!(await save()))return;
    setReady(false);setObra(value);setMessage('');setExpanded(null);
  };
+ useEffect(()=>{onLock?.(!!(busy||saving||dirty));return()=>onLock?.(false)},[onLock,busy,saving,dirty]);
+ useEffect(()=>{
+   if(obra&&!obras.includes(obra)&&!busy&&!saving&&!dirty){setReady(false);setObra('');setExpanded(null)}
+ },[obra,obras,busy,saving,dirty]);
  const restore=async(version:number)=>{
    if(dirty||busy||writing.current||!window.confirm('¿Recuperar la revisión '+version+' de '+obra+'? Se conservará la versión actual en el historial.'))return;
    setBusy('Recuperando revisión…');setError('');
