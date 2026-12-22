@@ -1,5 +1,6 @@
 import {getSessionUser,supabase} from '../lib/supabase';
 import type {Project} from '../lib/project/domain';
+import {reportOperationalError} from '../lib/operationalLog';
 const table='project_control';
 const requireOwner=async(owner:string)=>{if((await getSessionUser())?.id!==owner)throw new Error('Sesión de proyecto no válida.');};
 const filter=(owner:string,obra:string)=>`owner_id=eq.${encodeURIComponent(owner)}&obra=eq.${encodeURIComponent(obra)}`;
@@ -38,4 +39,16 @@ export async function readProjectRevision(owner:string,obra:string,revision:numb
   const data=rows?.[0]?.data;
   if(data?.schema!==1||!Array.isArray(data.parts)||!Array.isArray(data.labor))throw Error('Revisión no disponible o incompatible.');
   return data;
+}
+
+// The project's stable obra reference is never changed by editing its title.
+export async function loadProjectWorkIdentity(owner:string,obra:string):Promise<{nombre:string;codigo:string|null;titulo_proyecto:string|null}|undefined>{
+  try {
+    await requireOwner(owner);
+    const rows=await supabase.query('obras',{query:`select=nombre,codigo,titulo_proyecto&nombre=eq.${encodeURIComponent(obra)}&owner_id=eq.${encodeURIComponent(owner)}&limit=1`,fresh:true,networkOnly:true});
+    return rows?.[0];
+  } catch(error) {
+    reportOperationalError('No se pudo consultar la ficha de obra:',error);
+    return undefined;
+  }
 }
