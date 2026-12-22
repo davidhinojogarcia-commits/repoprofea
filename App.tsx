@@ -1,3 +1,5 @@
+import {ProgramBar,ProgramContext,useProgramYears} from './components/ProgramYears';
+import {workKey} from './src/lib/programYears';
 import { reportOperationalError } from './src/lib/operationalLog';
 
 import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -564,7 +566,7 @@ function App() {
 
   const [deletedPeople, setDeletedPeople] = useState<DeletedPerson[]>([]);
 
-  const visiblePeople = people;
+
   const visibleDeletedPeople = deletedPeople;
 
   const [cardPerson, setCardPerson] = useState<Person | null>(null);
@@ -586,11 +588,16 @@ function App() {
   const [bulkEditingPeople, setBulkEditingPeople] = useState<Person[] | null>(null);
   const [savedObras, setSavedObras] = useState<string[]>([]);
   
+  const program=useProgramYears(authenticatedUser.id,savedObras);
+  const [projectLocked,setProjectLocked]=useState(false);
+  const visiblePeople=useMemo(()=>program.restricted?people.filter(p=>program.matches(p.obra)):people,[people,program.matches,program.restricted]);
+  const scopeKey=JSON.stringify([program.ready,program.scope]);
   // Estados para filtros de resumen/estadísticas
   const [statsFilterMode, setStatsFilterMode] = useState<'origen' | 'fechas' | 'mes_actual' | 'ano_actual'>('origen');
   const [statsStartDate, setStatsStartDate] = useState('');
   const [statsEndDate, setStatsEndDate] = useState('');
   const [statsObraFilter, setStatsObraFilter] = useState<string[]>(['Todas']);
+  useEffect(()=>{setStatsObraFilter(['Todas'])},[scopeKey]);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
 
   const [savedLugares, setSavedLugares] = useState<string[]>([]);
@@ -608,6 +615,7 @@ function App() {
     let cancelled = false;
     loadAppBusinessSettings().then(settings => {
       if (cancelled) return;
+      program.hydrate(settings.programYears);
       setSavedObras(settings.savedObras);
       setSavedLugares(settings.savedLugares);
       setSavedSitios(settings.savedSitios);
@@ -925,6 +933,11 @@ function App() {
   };
 
   const handleRegister = async (personData: Omit<Person, 'id' | 'fechaRegistro'>, fromWorkerCard = false) => {
+    if (!program.ready || !program.matches(personData.obra) || program.isClosed(personData.obra) || !savedObras.some(w=>workKey(w)===workKey(personData.obra))) {
+      setToast({message:'Selecciona una obra configurada y abierta que coincida con los filtros PROFEA.',type:'error'});
+      return false;
+    }
+    personData={...personData,obra:savedObras.find(w=>workKey(w)===workKey(personData.obra)) || personData.obra};
     // Si la persona ya estuvo registrada anteriormente sin formación, se actualiza a 'Sí'
     const cleanDni = personData.dni ? personData.dni.trim().toUpperCase().replace(/[\s-]/g, '') : '';
     const cleanName = personData.apellidosNombre ? personData.apellidosNombre.trim().toLowerCase() : '';
@@ -1203,9 +1216,9 @@ function App() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const normalizeWorkName = (value: unknown) => String(value || '').trim().toLocaleLowerCase('es-ES');
+    const normalizeWorkName = (value: unknown) => workKey(String(value || ''));
     const canonicalObras: string[] = Array.from(new Map<string, string>(
-      (savedObras || [])
+      (program.filtered || [])
         .map(obra => String(obra || '').trim())
         .filter(Boolean)
         .map(obra => [normalizeWorkName(obra), obra] as [string, string])
@@ -1322,9 +1335,9 @@ function App() {
       desgloseQuincena,
       desgloseObra
     };
-  }, [visiblePeople, savedObras, statsFilterMode, statsStartDate, statsEndDate, statsObraFilter]);
+  }, [visiblePeople, program.filtered, statsFilterMode, statsStartDate, statsEndDate, statsObraFilter]);
 
-  const uniqueQuincenas = useMemo(() => Array.from(new Set(visiblePeople.map(p => p.quincena))).sort(), [visiblePeople]);
+  const uniqueQuincenas = useMemo(() => Array.from(new Set(people.map(p => p.quincena))).sort(), [people]);
 
   const handleExportPRLExcel = async (dataToExport: Person[]) => {
     const filteredData = dataToExport.filter(p => p.formacion === 'No');
@@ -1421,7 +1434,7 @@ function App() {
     }
 
     const targetObra = selectedObras[0];
-    let targetWorkers = people.filter(p => p.obra === targetObra);
+    let targetWorkers = visiblePeople.filter(p => workKey(p.obra) === workKey(targetObra));
     
     const now = new Date();
     if (statsFilterMode === 'mes_actual') {
@@ -1487,7 +1500,7 @@ function App() {
 
   const handleExportStatsPDF = async () => {
     // Obtener los trabajadores filtrados según la selección actual en Stats
-    let filteredPeople = [...people];
+    let filteredPeople = [...visiblePeople];
 
     if (!statsObraFilter.includes('Todas')) {
       filteredPeople = filteredPeople.filter(p => statsObraFilter.includes(p.obra));
@@ -2146,6 +2159,7 @@ function App() {
   const guidedActiveContext = GUIDED_VIEW_CONTEXT[activeView];
 
   return (
+    <ProgramContext.Provider value={program}>
     <div className={`min-h-screen bg-[#f0f7ff] dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans relative overflow-x-clip selection:bg-[#00548E]/10 selection:text-[#00548E] dark:selection:bg-blue-600/20 dark:selection:text-blue-400 flex transition-colors duration-300 ${interfaceMode === 'guided' ? 'profea-guided-mode' : 'profea-full-mode'}`}>
       {/* Subtle background pattern */}
       <div className="fixed inset-0 pointer-events-none opacity-[0.02] dark:opacity-[0.04] z-0">
@@ -2215,6 +2229,7 @@ function App() {
             isInterfaceModeSaving={isInterfaceModeSaving}
           />
 
+          <ProgramBar locked={projectLocked} shared={['configuracion','directorio','citas','papelera','inventario'].includes(activeView)} />
           {interfaceMode === 'guided' && activeView !== 'dashboard' && guidedActiveContext && (
             <div className="guided-current-task-bar max-w-7xl mx-auto mb-5 rounded-2xl border border-blue-200 bg-white/95 p-3 sm:p-4 shadow-sm dark:border-blue-900/60 dark:bg-slate-900/95">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -2242,8 +2257,8 @@ function App() {
             <div className="max-w-7xl mx-auto">
               {interfaceMode === 'guided' ? (
                 <GuidedHome
-                  workersCount={people.length}
-                  worksCount={savedObras.length}
+                  workersCount={visiblePeople.length}
+                  worksCount={program.filtered.length}
                   alertsCount={notificationAlertsCount}
                   pendingDataCount={guidedTaskMetrics.missingDataCount}
                   pendingMedicalCount={guidedTaskMetrics.pendingMedicalCount}
@@ -2257,7 +2272,7 @@ function App() {
                 />
               ) : (
                 <Suspense fallback={<ViewLoadingFallback />}>
-                <Stats owner={authenticatedUser.id} people={people}
+                <Stats owner={authenticatedUser.id} people={visiblePeople}
                   stats={stats}
                   filterMode={statsFilterMode}
                   setFilterMode={setStatsFilterMode}
@@ -2267,7 +2282,7 @@ function App() {
                   setEndDate={setStatsEndDate}
                   obraFilter={statsObraFilter}
                   setObraFilter={setStatsObraFilter}
-                  savedObras={savedObras}
+                  savedObras={program.filtered}
                   onOpenReportModal={() => setIsReportModalOpen(true)}
                   onExportObraSummary={handleExportObraSummary}
                   onExportStatsSummaryPDF={handleExportStatsPDF}
@@ -2283,24 +2298,24 @@ function App() {
                <RegistrationForm key={authenticatedUser.id}
                  onRegister={handleRegister}
                  onOpenWorker={handleEdit}
-                 savedObras={savedObras} 
+                 savedObras={program.filtered.filter(w=>!program.isClosed(w))}
                  savedLugares={savedLugares} 
                  savedSitios={savedSitios} 
                  savedTelefonos={savedTelefonos}
                  savedCategorias={savedCategorias}
-                 people={visiblePeople}
+                 people={people}
                />
                </Suspense>
             </div>
           )}
 
-          {activeView === 'partes_avisos' && <Suspense fallback={<ViewLoadingFallback/>}><WorksiteDocumentationPortal initialDocumentView="partes_avisos" accountId={authenticatedUser.id} partsUnread={partsUnread}/></Suspense>}
+          {activeView === 'partes_avisos' && <Suspense fallback={<ViewLoadingFallback/>}><WorksiteDocumentationPortal key={scopeKey} initialDocumentView="partes_avisos" accountId={authenticatedUser.id} partsUnread={partsUnread}/></Suspense>}
           {activeView === 'directorio' && (
             <div className="max-w-6xl mx-auto">
               <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800/80 overflow-hidden">
                 <Suspense fallback={<ViewLoadingFallback />}>
                 <PersonList accountId={authenticatedUser.id}
-                  people={visiblePeople} 
+                  people={people}
                   onDelete={handleDelete} 
                   onEdit={handleEdit} 
                   onDeleteMultiple={handleDeleteMultiple}
@@ -2336,7 +2351,7 @@ function App() {
           {activeView === 'estadisticas' && (
             <div className="max-w-6xl mx-auto">
               <Suspense fallback={<ViewLoadingFallback />}>
-              <Stats owner={authenticatedUser.id} people={people}
+              <Stats owner={authenticatedUser.id} people={visiblePeople}
                 stats={stats} 
                 filterMode={statsFilterMode}
                 setFilterMode={setStatsFilterMode}
@@ -2346,7 +2361,7 @@ function App() {
                 setEndDate={setStatsEndDate}
                 obraFilter={statsObraFilter}
                 setObraFilter={setStatsObraFilter}
-                savedObras={savedObras}
+                savedObras={program.filtered}
                 onOpenReportModal={() => setIsReportModalOpen(true)}
                 onExportObraSummary={handleExportObraSummary}
                 onExportStatsSummaryPDF={handleExportStatsPDF}
@@ -2357,24 +2372,24 @@ function App() {
 
           {activeView === 'documentacion_obra' && (
             <Suspense fallback={<ViewLoadingFallback />}>
-              <WorksiteDocumentationPortal accountId={authenticatedUser.id} partsUnread={partsUnread} initialDocumentView={documentationEntry?.view} initialWorksite={documentationEntry?.worksite} initialNavigationKey={documentationEntry?.request}/>
+              <WorksiteDocumentationPortal key={scopeKey} accountId={authenticatedUser.id} partsUnread={partsUnread} initialDocumentView={documentationEntry?.view} initialWorksite={documentationEntry?.worksite} initialNavigationKey={documentationEntry?.request}/>
             </Suspense>
           )}
 
           {activeView === 'documentacion_encargados' && (
             <Suspense fallback={<ViewLoadingFallback />}>
-              <ForemanDocumentsDashboard />
+              <ForemanDocumentsDashboard key={scopeKey} />
             </Suspense>
           )}
 
           {activeView === 'actas_visitas' && (
-            <Suspense fallback={<ViewLoadingFallback />}><WorksiteDocumentationPortal initialDocumentView="actas_visitas" initialWorksite={documentationEntry?.worksite} accountId={authenticatedUser.id} partsUnread={partsUnread}/></Suspense>
+            <Suspense fallback={<ViewLoadingFallback />}><WorksiteDocumentationPortal key={scopeKey} initialDocumentView="actas_visitas" initialWorksite={documentationEntry?.worksite} accountId={authenticatedUser.id} partsUnread={partsUnread}/></Suspense>
           )}
 
-          {(projectOpened || activeView === 'proyecto') && <div hidden={activeView !== 'proyecto'}><Suspense fallback={<ViewLoadingFallback/>}><ProjectControl key={authenticatedUser.id} owner={authenticatedUser.id} savedObras={savedObras} people={people}/></Suspense></div>}
+          {(projectOpened || activeView === 'proyecto') && <div hidden={activeView !== 'proyecto'}><Suspense fallback={<ViewLoadingFallback/>}><ProjectControl onLock={setProjectLocked} key={authenticatedUser.id} owner={authenticatedUser.id} savedObras={program.filtered} people={visiblePeople}/></Suspense></div>}
           {activeView === 'inventario' && (
             <Suspense fallback={<ViewLoadingFallback />}>
-              <InventorySection savedObras={savedObras} />
+              <InventorySection savedObras={program.filtered} />
             </Suspense>
           )}
 
@@ -2443,7 +2458,7 @@ function App() {
             <div className="max-w-7xl mx-auto">
               <CalendarioIntegrado
                 people={visiblePeople}
-                savedObras={savedObras}
+                savedObras={program.filtered}
                 onEditPerson={(p) => setEditingPerson(p)}
                 onToast={(message, type) => setToast({ message, type })}
                 googleToken={googleToken}
@@ -2457,7 +2472,7 @@ function App() {
             <Suspense fallback={<ViewLoadingFallback />}>
             <div className="max-w-6xl mx-auto">
               <GestionCitas
-                people={visiblePeople}
+                people={people}
                 savedSitios={savedSitios}
                 savedTelefonos={savedTelefonos}
                 onUpdateSavedTelefonos={setSavedTelefonos}
@@ -2488,8 +2503,8 @@ function App() {
           {activeView === 'prevencion' && (
             <Suspense fallback={<ViewLoadingFallback />}>
               <div className="w-full max-w-[1600px] mx-auto min-w-0">
-                <PreventionSection
-                  savedObras={savedObras}
+                <PreventionSection key={scopeKey}
+                  savedObras={program.filtered}
                   supervisorName={supervisorName}
                   supervisorEmail={authenticatedUser.email || ''}
                 />
@@ -2500,9 +2515,9 @@ function App() {
           {activeView === 'subcontratas' && (
             <Suspense fallback={<ViewLoadingFallback />}>
             <div className="w-full max-w-[1600px] mx-auto min-w-0">
-              <SubcontratasSection
-                savedObras={savedObras}
-                onUpdateSavedObras={setSavedObras}
+              <SubcontratasSection key={scopeKey}
+                savedObras={program.filtered}
+                onUpdateSavedObras={program.restricted ? list=>setSavedObras(old=>[...old.filter(w=>!program.matches(w)),...list]) : setSavedObras}
                 supervisoresDisponibles={supervisoresDisponibles}
                 onToast={(message, type) => setToast({ message, type })}
               />
@@ -2513,15 +2528,15 @@ function App() {
           {activeView === 'sae' && (
             <Suspense fallback={<ViewLoadingFallback />}>
             <div className="w-full max-w-[1600px] mx-auto min-w-0">
-              <SaeSection
-                people={visiblePeople}
+              <SaeSection key={scopeKey}
+                people={people}
                 onToast={(message, type) => setToast({ message, type })}
               />
             </div>
             </Suspense>
           )}
 
-          {cardPerson && <Suspense fallback={<ViewLoadingFallback />}><WorkerCardModal key={cardPerson.id} person={cardPerson} people={visiblePeople} onClose={() => setCardPerson(null)} /></Suspense>}
+          {cardPerson && <Suspense fallback={<ViewLoadingFallback />}><WorkerCardModal key={cardPerson.id} person={cardPerson} people={people} onClose={() => setCardPerson(null)} /></Suspense>}
           {editingPerson && (
             <Suspense fallback={null}><EditPersonModal 
               key={editingPerson.id}
@@ -2556,7 +2571,7 @@ function App() {
             <Suspense fallback={null}><PeriodicReportModal
               isOpen={isReportModalOpen}
               onClose={() => setIsReportModalOpen(false)}
-              people={people}
+              people={visiblePeople}
             /></Suspense>
           )}
 
@@ -2626,7 +2641,7 @@ function App() {
           <Suspense fallback={null}><PushNotificationManagerModal
             isOpen={isNotificationModalOpen}
             onClose={() => setIsNotificationModalOpen(false)}
-            people={visiblePeople}
+            people={people}
             onToast={(msg, type) => setToast({ message: msg, type })}
           /></Suspense>
 
@@ -2645,6 +2660,7 @@ function App() {
         </div>
       </div>
     </div>
+    </ProgramContext.Provider>
   );
 }
 

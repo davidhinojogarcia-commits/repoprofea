@@ -123,6 +123,8 @@ interface ConfiguracionProps {
   onImportWorkers?: (file: File) => void;
 }
 
+import {ProgramManager,useProgram} from './ProgramYears';
+import {workKey} from '../src/lib/programYears';
 export const Configuracion: React.FC<ConfiguracionProps> = ({
   savedObras,
   setSavedObras,
@@ -176,6 +178,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     | "backup"
   >("lugares");
 
+  const program=useProgram();
+  const [newYear,setNewYear]=useState(program.scope.year);
   const [newItem, setNewItem] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [workerExportYear, setWorkerExportYear] = useState("all");
@@ -785,10 +789,11 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
         });
       return;
     }
-    if (savedObras.some((o) => o.toLowerCase() === trimmedObra.toLowerCase())) {
+    if (!program.ready || program.busy || !program.data.years.includes(newYear) || program.data.closed.includes(newYear)) return;
+    if (savedObras.some((o) => workKey(o)===workKey(trimmedObra))) {
       if (setToast)
         setToast({
-          message: "Ya existe una obra registrada con ese nombre.",
+          message: "Ya existe una obra registrada con ese código o nombre.",
           type: "error",
         });
       return;
@@ -801,6 +806,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       recursoPreventivo: trimmedRecurso,
       recursoPreventivoCategoria: newObraCategoria,
     });
+    const classified=await program.save({assigned:{...program.data.assigned,[workKey(trimmedObra)]:newYear}});
     setObrasMaestras((prev) => [
       ...prev,
       {
@@ -825,6 +831,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     setNewObraRecurso("");
     setNewObraTelefono("");
     setNewObraMunicipio("");
+    if(!classified){setToast?.({message:"Obra creada. Asigna su convocatoria en Anualidades PROFEA.",type:"error"});return}
     setNewObraCategoria("Encargado de Obra");
     if (setToast) {
       setToast({
@@ -839,6 +846,9 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     if (!editingObraRecurso) return;
     const { obra, nombre, recurso, categoria, telefono } = editingObraRecurso;
     const trimmedNombre = nombre.trim();
+    if(program.data.assigned[workKey(obra)] && workKey(obra)!==workKey(trimmedNombre)){
+      setToast?.({message:"Conserva el código de la obra para mantener su histórico.",type:"error"});return;
+    }
     if (!trimmedNombre) {
       if (setToast)
         setToast({
@@ -857,7 +867,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     }
     if (
       trimmedNombre.toLowerCase() !== obra.toLowerCase() &&
-      savedObras.some((o) => o.toLowerCase() === trimmedNombre.toLowerCase())
+      savedObras.some((o) => o!==obra && workKey(o)===workKey(trimmedNombre))
     ) {
       if (setToast)
         setToast({
@@ -2153,6 +2163,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                   </div>
                 </div>
 
+                <ProgramManager/>
                 {/* Formulario de Alta con Recurso Preventivo Obligatorio */}
                 <form
                   onSubmit={handleAddObraWithRecurso}
@@ -2164,6 +2175,12 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                       Añadir Nueva Obra con Recurso Preventivo Asignado
                     </span>
                   </div>
+                  <label className="block text-xs font-bold">Anualidad PROFEA *
+                    <select required value={program.data.years.includes(newYear)&&!program.data.closed.includes(newYear)?newYear:""} onChange={e=>setNewYear(e.target.value)} className="mt-1 block w-full rounded-xl border p-2 dark:bg-slate-900">
+                      <option value="">Seleccionar convocatoria abierta</option>
+                      {program.data.years.filter(y=>!program.data.closed.includes(y)).map(y=><option key={y}>{y}</option>)}
+                    </select>
+                  </label>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                     <div className="sm:col-span-5">
                       <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
@@ -2172,7 +2189,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                       <input
                         type="text"
                         required
-                        placeholder="Ej: Obra PFEA Jerez - C/ Larga..."
+                        placeholder="Ej. 11002 GR – Casco Antiguo"
                         value={newItem}
                         onChange={(e) => setNewItem(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary"

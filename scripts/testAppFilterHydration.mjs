@@ -26,19 +26,21 @@ const validationEnd = app.indexOf('  }, [savedObras]);', normalizationAt) + '  }
 const validation = app.slice(validationStart, validationEnd);
 const storage = extract("  useEffect(() => {\n    localStorage.setItem('selectedObraFilter'", '  useEffect(() => {\n    if (toast)');
 const source = `import React, {useState, useRef, useEffect} from 'react';
+import {useProgramYears} from './components/ProgramYears';
 import {reportOperationalError} from './src/lib/operationalLog';
 const loadAppBusinessSettings = () => globalThis.__filterLoad();
 const clearLegacyBusinessSettings = () => {};
 export function Harness() {
 ${state}
 const [savedObras, setSavedObras] = useState([]);
+const program = useProgramYears('filter-test', savedObras);
 const [statsObraFilter, setStatsObraFilter] = useState(['Todas']);
 const businessSettingsHydratedRef = useRef(false);
 const setSavedLugares = () => {}, setSavedSitios = () => {}, setSavedTelefonos = () => {}, setSavedCategorias = () => {}, setWorkStartHour = () => {}, setWorkEndHour = () => {}, setToast = () => {};
 ${loading}
 ${validation}
 ${storage}
-return React.createElement('output', null, JSON.stringify({obra:selectedObraFilter, periodo:selectedQuincenaFilter}));
+return React.createElement('output', {'data-year':program.scope.year}, JSON.stringify({obra:selectedObraFilter, periodo:selectedQuincenaFilter}));
 }`;
 const dom = new JSDOM('<div id="root"></div>', {url:'http://localhost', pretendToBeVisual:true});
 for (const key of ['window','document','localStorage','HTMLElement']) globalThis[key] = dom.window[key];
@@ -54,13 +56,20 @@ async function mount() {
   await act(async () => root.render(React.createElement(Harness)));
 }
 async function load(obras) {
-  await act(async () => {resolveSettings({savedObras:obras, savedLugares:[], savedSitios:[], savedTelefonos:[], savedCategorias:[], workStartHour:'08:00', workEndHour:'15:00'});});
+  await act(async () => {resolveSettings({programYears:{years:["2026"],preferred:"2026"},savedObras:obras, savedLugares:[], savedSitios:[], savedTelefonos:[], savedCategorias:[], workStartHour:'08:00', workEndHour:'15:00'});});
 }
 async function unmount() {await act(async () => root.unmount()); root=null;}
 let Harness;
 try {
   // esbuild stdin transpiles the exact TS hook blocks recovered above.
-  await build({stdin:{contents:source, loader:'tsx', resolveDir:new URL('../', import.meta.url).pathname}, bundle:true, platform:'node', format:'esm', packages:'external', outfile:output.pathname});
+  await build({
+    plugins:[{name:'read-only-settings',setup(builder){
+      builder.onResolve({filter:/lib\/supabase$/},()=>({path:'supabase',namespace:'fixture'}));
+      builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:
+        "export const getSessionUser=async()=>({id:'filter-test'}); export const supabase={rpc(){throw Error('Unexpected settings write')}};"
+      }));
+    }}],
+    stdin:{contents:source, loader:'tsx', resolveDir:new URL('../', import.meta.url).pathname}, bundle:true, platform:'node', format:'esm', packages:'external', outfile:output.pathname});
   ({Harness} = await import(output.href));
   localStorage.setItem('selectedObraFilter', JSON.stringify(['11129 GR']));
   localStorage.setItem('selectedQuincenaFilter', JSON.stringify(['2ª Septiembre 2026']));
@@ -68,6 +77,7 @@ try {
   assert.deepEqual(current(), {obra:['11129 GR'], periodo:['2ª Septiembre 2026']});
   assert.deepEqual(persisted('selectedObraFilter'), ['11129 GR'], 'Pending settings must not overwrite the stored work');
   await load(['11129 GR', '11002 GR']);
+  assert.equal(document.querySelector('output').dataset.year,'2026');
   assert.deepEqual(current().obra, ['11129 GR']);
   await unmount();
   await mount();

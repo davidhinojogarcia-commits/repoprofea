@@ -1,3 +1,5 @@
+import { workKey } from '../src/lib/programYears';
+import { useWorkMatch } from './ProgramYears';
 import WorkforceDocumentsPanel from './WorkforceDocumentsPanel';
 import { reportOperationalError } from '../src/lib/operationalLog';
 import React, { useCallback, useEffect, useMemo, useState, lazy, Suspense } from "react";
@@ -156,6 +158,8 @@ const resolveKnownCompanyCif = (company: string): string => {
 };
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const workIdentity = (value: string): string => {
+  const key=workKey(value);
+  if (/^\d{5}(GR|EE)$/.test(key)) return key.slice(0,5)+' '+key.slice(5);
   const raw = normalize(value).replace(/[._\-/:]+/g, " ");
   const code = raw.match(/\b(\d{5})\b/)?.[1] || "";
   const compact = raw.replace(/\s+/g, "");
@@ -198,6 +202,7 @@ export const WorksiteDocumentationPortal: React.FC<{
   accountId?: string;
   partsUnread?: number;
 }> = ({ initialDocumentView, initialWorksite, initialNavigationKey, accountId, partsUnread = 0 }) => {
+  const matchesProgram=useWorkMatch();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [workers, setWorkers] = useState<Person[]>([]);
@@ -248,9 +253,9 @@ export const WorksiteDocumentationPortal: React.FC<{
         }),
         loadAppBusinessSettings(),
       ]);
-      setWorkers(people || []);
-      setWorkRows((obras || []) as WorkRow[]);
-      setConfiguredWorks((settings.savedObras || []).map(safe).filter(Boolean));
+      setWorkers((people || []).filter(p=>matchesProgram(p.obra)));
+      setWorkRows(((obras || []) as WorkRow[]).filter(w=>matchesProgram(w.nombre)));
+      setConfiguredWorks((settings.savedObras || []).map(safe).filter(Boolean).filter(matchesProgram));
       setWorkStartHour(settings.workStartHour || "08:00");
       setWorkEndHour(settings.workEndHour || "15:00");
     } catch (error) {
@@ -259,7 +264,7 @@ export const WorksiteDocumentationPortal: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast,matchesProgram]);
 
   useEffect(() => {
     void refresh();
@@ -291,6 +296,7 @@ export const WorksiteDocumentationPortal: React.FC<{
   useEffect(() => {
     const initialRow=workRows.find(row=>row.id===selectedWork);
     if(initialRow){setSelectedWork(workIdentity(initialRow.nombre)||initialRow.nombre);return;}
+    if (!workNames.length && selectedWork && !matchesProgram(selectedWork)) setSelectedWork("");
     if (!selectedWork && workNames.length) setSelectedWork(workNames[0]);
     if (selectedWork && !workNames.includes(selectedWork) && workNames.length) setSelectedWork(workNames[0]);
   }, [selectedWork, workNames, workRows]);

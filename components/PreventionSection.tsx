@@ -1,3 +1,4 @@
+import { useWorkMatch } from './ProgramYears';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ClipboardCheck, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Trash2 } from 'lucide-react';
 import { PREVENTION_CATEGORIES, PREVENTION_CHECKS, PREVENTION_STATUS_LABELS, filterPreventionRecords, preventionSummary, preventionToday, type PreventionDraft, type PreventionRecord, type PreventionStatus } from '../src/lib/prevention';
@@ -132,6 +133,7 @@ function FollowUp({ record, onSave, busy }: { record: PreventionRecord; onSave: 
 }
 
 export function PreventionSection({ savedObras, token, foremanName, supervisorName, supervisorEmail }: { savedObras: string[]; token?: string; foremanName?: string; supervisorName?: string; supervisorEmail?: string }) {
+  const matchesProgram=useWorkMatch();
   const [records, setRecords] = useState<PreventionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -157,7 +159,7 @@ export function PreventionSection({ savedObras, token, foremanName, supervisorNa
     try {
       const result = await loadPreventionRecords(token);
       if (version !== requestVersion.current) return;
-      setRecords(result.records); setTruncated(result.truncated);
+      setRecords(result.records.filter(r=>matchesProgram(r.obra))); setTruncated(result.truncated);
     } catch (e: any) {
       if (version !== requestVersion.current) return;
       setError(e?.message || 'No se pudieron cargar las incidencias.');

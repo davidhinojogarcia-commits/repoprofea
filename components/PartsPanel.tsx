@@ -1,3 +1,4 @@
+import { useWorkMatch } from './ProgramYears';
 import React, { useEffect, useRef, useState } from "react";
 import PartsPolicyEditor from "./PartsPolicyEditor";
 import { VisitSignaturePad } from "./VisitSignaturePad";
@@ -69,6 +70,7 @@ export default function PartsPanel({
   workerId?: number;
   onBack?: () => void;
 }) {
+  const matchesProgram=useWorkMatch();
   const [workerSearch, setWorkerSearch] = useState("");
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [context, setContext] = useState<any>(null),
@@ -132,7 +134,8 @@ export default function PartsPanel({
         ctrl.signal,
       );
       if (ctrl.signal.aborted) return;
-      setRows((p) => (append ? [...p, ...r.rows] : r.rows));
+      const visible=r.rows.filter((row:any)=>matchesProgram(row.work));
+      setRows((p) => (append ? [...p, ...visible] : visible));
       setCursor(r.cursor);
       setCounts(r.counts || {});
     } catch (e: any) {
@@ -633,6 +636,7 @@ export default function PartsPanel({
         Avisos de servicio y hechos para revisión. Ningún registro constituye
         una sanción automática.
       </p>
+      <p className="text-xs">Indicadores generales de todas las anualidades</p>
       <div
         aria-label="Indicadores del ámbito autorizado"
         className="grid grid-cols-2 gap-2 sm:grid-cols-4"
@@ -1643,7 +1647,7 @@ export default function PartsPanel({
                 }
               >
                 <option value="">Todas las autorizadas</option>
-                {context?.works?.map((w: any) => (
+                {context?.works?.filter((w:any)=>matchesProgram(w.obra)).map((w: any) => (
                   <option key={w.id} value={w.obra}>
                     {w.obra}
                   </option>

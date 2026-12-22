@@ -1,3 +1,4 @@
+import { useWorkMatch } from './ProgramYears';
 import { reportOperationalError } from '../src/lib/operationalLog';
 import ForemanModelSettings from './ForemanModelSettings';
 import { allowsForemanSignature } from '../src/lib/foremanSignaturePolicy';
@@ -54,6 +55,7 @@ const importedWorkersMissingFromDirectory = (item:DbMandatory): any[] => {
 };
 
 export const ForemanDocumentsDashboard: React.FC = () => {
+  const matchesProgram=useWorkMatch();
   const [documents,setDocuments]=useState<DbDocument[]>([]);
   const [attendance,setAttendance]=useState<DbAttendance[]>([]);
   const [mandatory,setMandatory]=useState<DbMandatory[]>([]);
@@ -113,9 +115,9 @@ export const ForemanDocumentsDashboard: React.FC = () => {
       const nextDocuments=Array.isArray(results[0])?results[0]:[];
       const nextAttendance=Array.isArray(results[1])?results[1]:[];
       const nextMandatory=Array.isArray(results[2])?results[2]:[];
-      setDocuments(nextDocuments);
-      setAttendance(nextAttendance);
-      setMandatory(nextMandatory);
+      setDocuments(nextDocuments.filter((r:any)=>matchesProgram(r.obra)));
+      setAttendance(nextAttendance.filter((r:any)=>matchesProgram(r.obra)));
+      setMandatory(nextMandatory.filter((r:any)=>matchesProgram(r.obra)));
       const completedIds=new Set(nextMandatory.filter((item:any)=>item.status==='completed').map((item:any)=>String(item.id)));
       if(completedBaselineRef.current===null){
         completedBaselineRef.current=completedIds;

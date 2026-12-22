@@ -1,3 +1,4 @@
+import { useWorkMatch } from './ProgramYears';
 import React, { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import {VisitPointsEditor} from './VisitPointsEditor';
 import {VisitDfReviewPanel} from './VisitDfReviewPanel';
@@ -74,17 +75,19 @@ export function VisitMinutesPanel({
 }: {
   initialWorksite?: string;
 }) {
+  const matchesProgram=useWorkMatch();
   const [works, setWorks] = useState<any[]>([]),
     [contacts, setContacts] = useState<VisitContact[]>([]),
     [supervisor, setSupervisor] = useState<any>({}),
     [technician, setTechnician] = useState<any>({}),
-    [records, setRecords] = useState<any[]>([]),
+    [allRecords, setRecords] = useState<any[]>([]),
     [hasMore, setHasMore] = useState(false),
     [workFilter, setWorkFilter] = useState(''),
     [statusFilter, setStatusFilter] = useState(''),
     [fromDate,setFromDate]=useState(''),[toDate,setToDate]=useState(''),
     [search, setSearch] = useState(''),
     [query, setQuery] = useState('');
+  const records=allRecords.filter(r=>matchesProgram(r.worksite));
   const [record, setRecord] = useState<VisitRecord | null>(null),
     [creating, setCreating] = useState(false),
     [content, setContent] = useState<VisitContent | null>(null),
@@ -154,11 +157,11 @@ export function VisitMinutesPanel({
         const [w,c,s,resources]=await Promise.all([visitRequest({action:'works'},{signal:abort.signal}),visitRequest({action:'contacts'},{signal:abort.signal}),loadAppBusinessSettings(),loadObrasRecursosPreventivos()]);
         if(abort.signal.aborted)return;
         if(w.visitWorkflow!=='3.1')throw new Error('Actualiza GestionProfea: el servidor todavía no admite Actas 3.1. No se ha enviado ningún borrador.');
-        setWorks(w.works.map((work:any)=>({...work,visitForeman:visitForemanProfile(work,resources)})));setContacts(c.contacts);setSupervisor(s.supervisor);setTechnician(s.technician||{});setAttachmentTotal(w.attachmentLimits?.total||8_000_000);
-        const exact=w.works.filter((work:any)=>work.id===initialWorksite||work.nombre===initialWorksite);
+        setWorks(w.works.filter((work:any)=>matchesProgram(work.nombre)).map((work:any)=>({...work,visitForeman:visitForemanProfile(work,resources)})));setContacts(c.contacts);setSupervisor(s.supervisor);setTechnician(s.technician||{});setAttachmentTotal(w.attachmentLimits?.total||8_000_000);
+        const exact=w.works.filter((work:any)=>matchesProgram(work.nombre)&&(work.id===initialWorksite||work.nombre===initialWorksite));
         setWorkFilter(exact.length===1?exact[0].id:'');setLoaded(true);
       } catch(e) {
-        if(saved?.configuration){setWorks(saved.configuration.works);setContacts(saved.configuration.contacts);setSupervisor(saved.configuration.supervisor);setTechnician(saved.configuration.technician||{});setLoaded(true);setSyncState('Sin conexión. Configuración del dispositivo; los permisos se comprobarán al sincronizar.');}
+        if(saved?.configuration){setWorks(saved.configuration.works.filter((work:any)=>matchesProgram(work.nombre)));setContacts(saved.configuration.contacts);setSupervisor(saved.configuration.supervisor);setTechnician(saved.configuration.technician||{});setLoaded(true);setSyncState('Sin conexión. Configuración del dispositivo; los permisos se comprobarán al sincronizar.');}
         else throw e;
       }
       draftReady.current=true;
@@ -588,7 +591,7 @@ export function VisitMinutesPanel({
       </div>
       {loaded&&!loading&&!records.length&&<p className="text-sm text-slate-600 dark:text-slate-300">No hay actas que coincidan con los filtros.</p>}
       {hasMore&&<button disabled={busy} className={button+' w-full'} onClick={()=>void run(async()=>{
-        const r=await visitRequest({action:'list',worksiteId:workFilter,fromDate,toDate,status:statusFilter,search:query,offset:records.length});
+        const r=await visitRequest({action:'list',worksiteId:workFilter,fromDate,toDate,status:statusFilter,search:query,offset:allRecords.length});
         setRecords(current=>[...current,...r.records.filter((n:any)=>!current.some(x=>x.id===n.id))]);
         setHasMore(r.hasMore);
       })}>Cargar siguientes actas</button>}
