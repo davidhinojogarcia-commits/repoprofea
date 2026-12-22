@@ -125,6 +125,7 @@ interface ConfiguracionProps {
 
 import {ProgramManager,useProgram} from './ProgramYears';
 import {workKey} from '../src/lib/programYears';
+import { extractProjectIdentity, normalizeProjectCode, projectIdentity } from '../src/lib/workProjectIdentity';
 export const Configuracion: React.FC<ConfiguracionProps> = ({
   savedObras,
   setSavedObras,
@@ -195,6 +196,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
   const [obrasRecursos, setObrasRecursos] = useState<
     Record<string, ObraRecursoPreventivo>
   >(() => getStoredObrasRecursosPreventivos());
+  const [newObraCodigo, setNewObraCodigo] = useState("");
+  const [newObraTitulo, setNewObraTitulo] = useState("");
   const [newObraRecurso, setNewObraRecurso] = useState("");
   const [newObraTelefono, setNewObraTelefono] = useState("");
   const [newObraMunicipio, setNewObraMunicipio] = useState("");
@@ -205,7 +208,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
   const [newObraCategoria, setNewObraCategoria] = useState("Encargado de Obra");
   const [editingObraRecurso, setEditingObraRecurso] = useState<{
     obra: string;
-    nombre: string;
+    codigo: string;
+    titulo: string;
     recurso: string;
     categoria: string;
     telefono: string;
@@ -788,7 +792,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
         const pages: string[] = [];
         for(let i=1;i<=pdf.numPages;i++){
           const content=await (await pdf.getPage(i)).getTextContent();
-          pages.push(content.items.map(item=>("str" in item ? String(item.str) : "")).join(" "));
+          pages.push(content.items.map(item=>("str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "")).join(""));
         }
         rawText=pages.join("\n");
       } else if (ext === "docx") {
@@ -809,16 +813,18 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       if (!rawText.trim()) throw new Error("No se ha podido extraer texto del proyecto. Comprueba si es un PDF escaneado.");
       const pick=(pattern:RegExp)=>rawText.match(pattern)?.[1]?.trim() || "";
       const value=(...keys:string[])=>keys.map(k=>structured[k]).find(v=>typeof v==="string" || typeof v==="number");
+      const identity=extractProjectIdentity(rawText, structured);
       const fields:Record<string,string>={
-        codigo:String(value("codigo","codigoObra","codigo_obra") || pick(/(?:c[oó]digo\s*(?:de\s*)?obra|expediente)\s*[:\-]?\s*([\w/-]+)/i)),
-        nombre:String(value("nombre","denominacion","obra") || pick(/(?:denominaci[oó]n|nombre\s*de\s*la\s*obra|proyecto)\s*[:\-]\s*([^\n,;]{5,110})/i)),
+        codigo:identity.code,
+        nombre:identity.title,
         municipio:String(value("municipio","localidad") || pick(/(?:municipio|localidad)\s*[:\-]\s*([^\n,;]{2,80})/i)),
         presupuesto:String(value("presupuesto","presupuestoTotal") || pick(/(?:presupuesto\s*(?:total|de\s*ejecuci[oó]n)?|importe\s*total)\s*[:\-]?\s*([\d.,]+\s*€?)/i)),
         plazo:String(value("plazo","duracion") || pick(/(?:plazo\s*(?:de\s*ejecuci[oó]n)?|duraci[oó]n)\s*[:\-]?\s*([^\n,;]{2,55})/i)),
         anualidad:String(value("anualidad","ejercicio") || pick(/(?:anualidad|ejercicio)\s*[:\-]?\s*(20\d{2})/i)),
       };
       setProjectImport({fileName:file.name,rawText,fields});
-      setNewItem([fields.codigo,fields.nombre].filter(Boolean).join(" – ") || "");
+      setNewObraCodigo(fields.codigo);
+      setNewObraTitulo(fields.nombre);
       setNewObraMunicipio(fields.municipio);
       if(fields.anualidad && program.data.years.includes(fields.anualidad) && !program.data.closed.includes(fields.anualidad)) setNewYear(fields.anualidad);
       setToast?.({message:"Proyecto leído. Revisa los campos detectados antes de crear la obra.",type:"success"});
@@ -829,45 +835,55 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
 
   const handleAddObraWithRecurso = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedObra = newItem.trim();
+    const codigo = normalizeProjectCode(newObraCodigo);
+    const tituloProyecto = newObraTitulo.trim();
+    // nombre remains the stable work reference used by the rest of the app.
+    const trimmedObra = codigo;
     const trimmedRecurso = newObraRecurso.trim();
-    if (!trimmedObra) {
+    if (!codigo || !tituloProyecto) {
       if (setToast)
         setToast({
-          message: "Introduzca el nombre de la obra.",
+          message: "Introduzca el código de la obra y el título del proyecto por separado.",
           type: "error",
         });
       return;
     }
     if (!program.ready || program.busy || !program.data.years.includes(newYear) || program.data.closed.includes(newYear)) return;
-    if (savedObras.some((o) => workKey(o)===workKey(trimmedObra))) {
+    if (savedObras.some((o) => workKey(o)===workKey(codigo)) || obrasMaestras.some(row => projectIdentity(row).code === codigo)) {
       if (setToast)
         setToast({
-          message: "Ya existe una obra registrada con ese código o nombre.",
+          message: "Ya existe una obra registrada con ese código.",
           type: "error",
         });
       return;
     }
 
     const id = crypto.randomUUID();
-    await createDocument("obras", id, {
+    const masterData = {
       nombre: trimmedObra,
+      codigo,
+      tituloProyecto,
       municipio: newObraMunicipio.trim(),
       recursoPreventivo: trimmedRecurso,
       recursoPreventivoCategoria: newObraCategoria,
       recursoPreventivoPendiente: !trimmedRecurso,
-      proyectoImportado: projectImport ? {archivo:projectImport.fileName,campos:projectImport.fields,textoExtraido:projectImport.rawText.slice(0,120000),fecha:new Date().toISOString()} : null,
-    });
+      proyectoImportado: projectImport ? {
+        archivo: projectImport.fileName,
+        campos: Object.fromEntries(Object.entries(projectImport.fields).filter(([key]) => !["codigo","nombre","municipio","anualidad"].includes(key))),
+        fecha: new Date().toISOString(),
+      } : null,
+    };
+    try {
+      await createDocument("obras", id, masterData);
+    } catch (error) {
+      reportOperationalError("No se pudo crear la obra:", error);
+      setToast?.({message:"No se pudo guardar la obra. Comprueba el código y los permisos.",type:"error"});
+      return;
+    }
     const classified=await program.save({assigned:{...program.data.assigned,[workKey(trimmedObra)]:newYear}});
     setObrasMaestras((prev) => [
       ...prev,
-      {
-        id,
-        nombre: trimmedObra,
-        municipio: newObraMunicipio.trim(),
-        recursoPreventivo: trimmedRecurso,
-        recursoPreventivoCategoria: newObraCategoria,
-      },
+      { id, ...masterData },
     ]);
     setSavedObras((prev) =>
       [...prev, trimmedObra].sort((a, b) => a.localeCompare(b)),
@@ -879,7 +895,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       newObraTelefono,
     );
     setObrasRecursos(getStoredObrasRecursosPreventivos());
-    setNewItem("");
+    setNewObraCodigo("");
+    setNewObraTitulo("");
     setNewObraRecurso("");
     setNewObraTelefono("");
     setNewObraMunicipio("");
@@ -897,31 +914,9 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
   const handleSaveEditObraRecurso = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingObraRecurso) return;
-    const { obra, nombre, recurso, categoria, telefono } = editingObraRecurso;
-    const trimmedNombre = nombre.trim();
-    if(program.data.assigned[workKey(obra)] && workKey(obra)!==workKey(trimmedNombre)){
-      setToast?.({message:"Conserva el código de la obra para mantener su histórico.",type:"error"});return;
-    }
-    if (!trimmedNombre) {
-      if (setToast)
-        setToast({
-          message: "El nombre de la obra no puede estar vacío.",
-          type: "error",
-        });
-      return;
-    }
-    if (
-      trimmedNombre.toLowerCase() !== obra.toLowerCase() &&
-      savedObras.some((o) => o!==obra && workKey(o)===workKey(trimmedNombre))
-    ) {
-      if (setToast)
-        setToast({
-          message: "Ya existe otra obra registrada con ese nombre.",
-          type: "error",
-        });
-      return;
-    }
-
+    const { obra, recurso, categoria, telefono } = editingObraRecurso;
+    const codigo = normalizeProjectCode(editingObraRecurso.codigo);
+    const tituloProyecto = editingObraRecurso.titulo.trim();
     const master = editingObraRecurso.id
       ? obrasMaestras.find((item) => item.id === editingObraRecurso.id)
       : obrasMaestras.find((item) => item.nombre === obra);
@@ -933,39 +928,34 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
         });
       return;
     }
-    await updateDocument("obras", master.id, {
-      nombre: trimmedNombre,
+    const originalCode = projectIdentity(master).code;
+    if (originalCode && codigo !== originalCode) {
+      setToast?.({message:"El código ya registrado se conserva para mantener los vínculos históricos.",type:"error"});
+      return;
+    }
+    if (codigo && !originalCode && obrasMaestras.some(row => row.id !== master.id && projectIdentity(row).code === codigo)) {
+      setToast?.({message:"Ya existe otra obra registrada con ese código.",type:"error"});
+      return;
+    }
+    const patch = {
+      codigo: master.codigo || codigo,
+      tituloProyecto,
       municipio: editingObraRecurso.municipio.trim(),
       recursoPreventivo: recurso.trim(),
       recursoPreventivoCategoria: categoria.trim(),
       recursoPreventivoPendiente: !recurso.trim(),
       proyectoImportado: {...(master.proyectoImportado || {}),campos:editingObraRecurso.proyectoCampos},
-    });
-    setObrasMaestras((prev) =>
-      prev.map((item) =>
-        item.id === master.id
-          ? {
-              ...item,
-              nombre: trimmedNombre,
-              municipio: editingObraRecurso.municipio.trim(),
-              recursoPreventivo: recurso.trim(),
-              recursoPreventivoCategoria: categoria.trim(),
-              recursoPreventivoPendiente: !recurso.trim(),
-              proyectoImportado: {...(item.proyectoImportado || {}),campos:editingObraRecurso.proyectoCampos},
-            }
-          : item,
-      ),
-    );
-    if (trimmedNombre !== obra) {
-      setSavedObras((prev) =>
-        prev
-          .map((item) => (item === obra ? trimmedNombre : item))
-          .sort((a, b) => a.localeCompare(b)),
-      );
-      deleteStoredObraRecursoPreventivo(obra);
+    };
+    try {
+      await updateDocument("obras", master.id, patch);
+    } catch (error) {
+      reportOperationalError("No se pudo actualizar la obra:", error);
+      setToast?.({message:"No se pudieron guardar los cambios de la obra.",type:"error"});
+      return;
     }
+    setObrasMaestras(prev => prev.map(item => item.id === master.id ? {...item,...patch} : item));
     saveStoredObraRecursoPreventivo(
-      trimmedNombre,
+      obra,
       recurso.trim(),
       categoria.trim(),
       telefono.trim(),
@@ -974,7 +964,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     setEditingObraRecurso(null);
     if (setToast) {
       setToast({
-        message: `Obra "${trimmedNombre}" actualizada correctamente.`,
+        message: `Obra "${obra}" actualizada correctamente.`,
         type: "success",
       });
     }
@@ -2217,7 +2207,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                   <p className="text-xs text-slate-600 dark:text-slate-300">PDF con texto, Word, Excel, JSON, TXT o CSV. Comprueba los campos reconocidos; los datos no detectados quedan pendientes. Los PDF escaneados requieren reconocimiento OCR.</p>
                   {projectImport && <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-xs space-y-2">
                     <p className="font-bold">Vista previa: {projectImport.fileName}</p>
-                    {Object.entries(projectImport.fields).map(([key,val])=><p key={key}><strong>{key}:</strong> {val || "Pendiente de completar"}</p>)}
+                    <p><strong>Código de la obra:</strong> {newObraCodigo || "Pendiente de completar"}</p><p><strong>Título del proyecto:</strong> {newObraTitulo || "Pendiente de completar"}</p>{Object.entries(projectImport.fields).filter(([key])=>key!=="codigo"&&key!=="nombre").map(([key,val])=><p key={key}><strong>{key}:</strong> {val || "Pendiente de completar"}</p>)}
                     <button type="button" className="underline" onClick={()=>setProjectImport(null)}>Descartar importación</button>
                   </div>}
                 </div>
@@ -2239,19 +2229,14 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                     </select>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                    <div className="sm:col-span-5">
-                      <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
-                        Nombre de la Obra *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Ej. 11002 GR – Casco Antiguo"
-                        value={newItem}
-                        onChange={(e) => setNewItem(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary"
-                      />
-                    </div>
+                    <label className="sm:col-span-3 block text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      Código de la obra *
+                      <input required type="text" placeholder="Ej. 11002 GR" value={newObraCodigo} onChange={e=>setNewObraCodigo(e.target.value)} className="mt-1 w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary" />
+                    </label>
+                    <label className="sm:col-span-9 block text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      Título del proyecto *
+                      <input required type="text" placeholder="Ej. Acondicionamiento y pavimentación de calles" value={newObraTitulo} onChange={e=>setNewObraTitulo(e.target.value)} className="mt-1 w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary" />
+                    </label>
                     <div className="sm:col-span-3">
                       <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                         Municipio
@@ -2320,7 +2305,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                       className="flex items-center gap-1.5 px-4 py-2 bg-brand-primary text-white text-xs font-bold rounded-xl hover:bg-brand-primary/90 transition-colors shadow-md shadow-brand-primary/20 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Añadir Obra y Asignar Recurso</span>
+                      <span>Añadir obra</span>
                     </button>
                   </div>
                 </form>
@@ -2334,7 +2319,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                   </div>
                   <input
                     type="text"
-                    placeholder="Filtrar por nombre de obra, recurso preventivo o categoría..."
+                    placeholder="Filtrar por código, título, recurso preventivo o categoría..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary/10 focus:border-brand-primary transition-all placeholder-slate-400"
@@ -2357,6 +2342,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                             const searchLower = searchTerm.toLowerCase();
                             return (
                               o.toLowerCase().includes(searchLower) ||
+                              projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).title.toLowerCase().includes(searchLower) ||
+                              projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).code.toLowerCase().includes(searchLower) ||
                               rec.toLowerCase().includes(searchLower) ||
                               cat.toLowerCase().includes(searchLower)
                             );
@@ -2371,6 +2358,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                               const searchLower = searchTerm.toLowerCase();
                               return (
                                 o.toLowerCase().includes(searchLower) ||
+                                projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).title.toLowerCase().includes(searchLower) ||
+                                projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).code.toLowerCase().includes(searchLower) ||
                                 rec.toLowerCase().includes(searchLower) ||
                                 cat.toLowerCase().includes(searchLower)
                               );
@@ -2387,6 +2376,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                             const searchLower = searchTerm.toLowerCase();
                             return (
                               o.toLowerCase().includes(searchLower) ||
+                              projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).title.toLowerCase().includes(searchLower) ||
+                              projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).code.toLowerCase().includes(searchLower) ||
                               rec.toLowerCase().includes(searchLower) ||
                               cat.toLowerCase().includes(searchLower)
                             );
@@ -2487,6 +2478,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                     const searchLower = searchTerm.toLowerCase();
                     return (
                       o.toLowerCase().includes(searchLower) ||
+                      projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).title.toLowerCase().includes(searchLower) ||
+                      projectIdentity(obrasMaestras.find(row=>row.nombre===o),o).code.toLowerCase().includes(searchLower) ||
                       rec.toLowerCase().includes(searchLower) ||
                       cat.toLowerCase().includes(searchLower)
                     );
@@ -2507,6 +2500,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[550px] overflow-y-auto pr-2 custom-scrollbar">
                       {filteredObras.map((obra) => {
                         const recursoData = obrasRecursos[obra];
+                        const master = obrasMaestras.find(item=>item.nombre===obra);
+                        const identity = projectIdentity(master, obra);
                         const isSelected = selectedItems.includes(obra);
                         return (
                           <div
@@ -2537,11 +2532,12 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                                     <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                                     <h4
                                       className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate"
-                                      title={obra}
+                                      title={identity.code || obra}
                                     >
-                                      {obra}
+                                      {identity.code || "Código pendiente"}
                                     </h4>
                                   </div>
+                                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 break-words">{identity.title || "Título del proyecto pendiente"}</p>
 
                                   {/* Recurso Preventivo Badge */}
                                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -2597,8 +2593,9 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                                   onClick={() =>
                                     setEditingObraRecurso({
                                       obra,
-                                      nombre: obra,
-                                      proyectoCampos: {...(obrasMaestras.find(item=>item.nombre===obra)?.proyectoImportado?.campos || {})},
+                                      codigo: identity.code,
+                                      titulo: identity.title,
+                                      proyectoCampos: Object.fromEntries(Object.entries(master?.proyectoImportado?.campos || {}).filter(([key])=>!["codigo","nombre","municipio","anualidad"].includes(key))) as Record<string,string>,
                                       id: obrasMaestras.find(
                                         (item) => item.nombre === obra,
                                       )?.id,
@@ -2673,7 +2670,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
               {/* Modal para Editar Obra y Recurso Preventivo */}
               {editingObraRecurso && (
                 <ModalPortal label="Editar obra"><div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in duration-200">
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in duration-200">
                     <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                       <div className="flex items-center gap-2.5">
                         <div className="p-2 bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 rounded-lg">
@@ -2728,30 +2725,22 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                          Nombre de la Obra *
+                          Código de la obra
                         </label>
-                        <input
-                          type="text"
-                          required
-                          value={editingObraRecurso.nombre}
-                          onChange={(e) =>
-                            setEditingObraRecurso({
-                              ...editingObraRecurso,
-                              nombre: e.target.value,
-                            })
-                          }
-                          placeholder="Nombre de la obra"
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-600"
-                        />
+                        <input type="text" value={editingObraRecurso.codigo} readOnly={Boolean(projectIdentity(obrasMaestras.find(row=>row.id===editingObraRecurso.id),editingObraRecurso.obra).code)} onChange={e=>setEditingObraRecurso({...editingObraRecurso,codigo:e.target.value})} placeholder="Código pendiente" className="w-full px-3.5 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-600 read-only:bg-slate-100 dark:read-only:bg-slate-700" />
+                        <p className="mt-1 text-xs text-slate-500">El código registrado se conserva para mantener los vínculos históricos.</p>
                       </div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Título del proyecto
+                        <input type="text" value={editingObraRecurso.titulo} onChange={e=>setEditingObraRecurso({...editingObraRecurso,titulo:e.target.value})} placeholder="Título oficial del proyecto" className="mt-1 w-full px-3.5 py-2 text-sm font-normal border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-600" />
+                      </label>
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
-                          Nombre y Apellidos del Recurso Preventivo *
+                          Nombre y Apellidos del Recurso Preventivo (opcional)
                         </label>
                         <input
                           type="text"
-                          required
                           value={editingObraRecurso.recurso}
                           onChange={(e) =>
                             setEditingObraRecurso({
