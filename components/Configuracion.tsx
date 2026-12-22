@@ -198,6 +198,9 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
   const [newObraRecurso, setNewObraRecurso] = useState("");
   const [newObraTelefono, setNewObraTelefono] = useState("");
   const [newObraMunicipio, setNewObraMunicipio] = useState("");
+  const [projectImport, setProjectImport] = useState<{fileName:string; rawText:string; fields:Record<string,string>} | null>(null);
+  const [projectImportBusy, setProjectImportBusy] = useState(false);
+  const projectInputRef = useRef<HTMLInputElement>(null);
   const [obrasMaestras, setObrasMaestras] = useState<any[]>([]);
   const [newObraCategoria, setNewObraCategoria] = useState("Encargado de Obra");
   const [editingObraRecurso, setEditingObraRecurso] = useState<{
@@ -769,6 +772,59 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     setDeletingItem(null);
   };
 
+  const handleImportProject = async (file: File) => {
+    setProjectImportBusy(true);
+    try {
+      const ext = file.name.split(".").pop()?.toLowerCase();
+      let rawText = "";
+      let structured: Record<string, unknown> = {};
+      if (ext === "pdf") {
+        const pdfjs = await import("pdfjs-dist");
+        const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+        const pdf = await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+        const pages: string[] = [];
+        for(let i=1;i<=pdf.numPages;i++){
+          const content=await (await pdf.getPage(i)).getTextContent();
+          pages.push(content.items.map(item=>("str" in item ? String(item.str) : "")).join(" "));
+        }
+        rawText=pages.join("\n");
+      } else if (ext === "docx") {
+        const mammoth = await import("mammoth");
+        rawText=(await mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()})).value;
+      } else if (ext === "xlsx" || ext === "xls") {
+        const XLSX = await import("xlsx");
+        const book=XLSX.read(await file.arrayBuffer(),{type:"array"});
+        rawText=book.SheetNames.map(name=>name+"\n"+XLSX.utils.sheet_to_csv(book.Sheets[name])).join("\n");
+      } else if (ext === "json") {
+        const json:unknown=JSON.parse(await file.text());
+        if (!json || typeof json!=="object" || Array.isArray(json)) throw new Error("El JSON debe contener un objeto de proyecto.");
+        structured=json as Record<string,unknown>;
+        rawText=JSON.stringify(json,null,2);
+      } else if (ext === "txt" || ext === "csv") {
+        rawText=await file.text();
+      } else throw new Error("Formato no admitido. Utiliza PDF, DOCX, Excel, JSON, TXT o CSV.");
+      if (!rawText.trim()) throw new Error("No se ha podido extraer texto del proyecto. Comprueba si es un PDF escaneado.");
+      const pick=(pattern:RegExp)=>rawText.match(pattern)?.[1]?.trim() || "";
+      const value=(...keys:string[])=>keys.map(k=>structured[k]).find(v=>typeof v==="string" || typeof v==="number");
+      const fields:Record<string,string>={
+        codigo:String(value("codigo","codigoObra","codigo_obra") || pick(/(?:c[oó]digo\s*(?:de\s*)?obra|expediente)\s*[:\-]?\s*([\w/-]+)/i)),
+        nombre:String(value("nombre","denominacion","obra") || pick(/(?:denominaci[oó]n|nombre\s*de\s*la\s*obra|proyecto)\s*[:\-]\s*([^\n,;]{5,110})/i)),
+        municipio:String(value("municipio","localidad") || pick(/(?:municipio|localidad)\s*[:\-]\s*([^\n,;]{2,80})/i)),
+        presupuesto:String(value("presupuesto","presupuestoTotal") || pick(/(?:presupuesto\s*(?:total|de\s*ejecuci[oó]n)?|importe\s*total)\s*[:\-]?\s*([\d.,]+\s*€?)/i)),
+        plazo:String(value("plazo","duracion") || pick(/(?:plazo\s*(?:de\s*ejecuci[oó]n)?|duraci[oó]n)\s*[:\-]?\s*([^\n,;]{2,55})/i)),
+        anualidad:String(value("anualidad","ejercicio") || pick(/(?:anualidad|ejercicio)\s*[:\-]?\s*(20\d{2})/i)),
+      };
+      setProjectImport({fileName:file.name,rawText,fields});
+      setNewItem([fields.codigo,fields.nombre].filter(Boolean).join(" – ") || "");
+      setNewObraMunicipio(fields.municipio);
+      if(fields.anualidad && program.data.years.includes(fields.anualidad) && !program.data.closed.includes(fields.anualidad)) setNewYear(fields.anualidad);
+      setToast?.({message:"Proyecto leído. Revisa los campos detectados antes de crear la obra.",type:"success"});
+    } catch(error:any) {
+      setToast?.({message:error?.message || "No se pudo importar el proyecto.",type:"error"});
+    } finally {setProjectImportBusy(false)}
+  };
+
   const handleAddObraWithRecurso = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedObra = newItem.trim();
@@ -777,14 +833,6 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       if (setToast)
         setToast({
           message: "Introduzca el nombre de la obra.",
-          type: "error",
-        });
-      return;
-    }
-    if (!trimmedRecurso) {
-      if (setToast)
-        setToast({
-          message: "El campo Recurso Preventivo es obligatorio.",
           type: "error",
         });
       return;
@@ -805,6 +853,8 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
       municipio: newObraMunicipio.trim(),
       recursoPreventivo: trimmedRecurso,
       recursoPreventivoCategoria: newObraCategoria,
+      recursoPreventivoPendiente: !trimmedRecurso,
+      proyectoImportado: projectImport ? {archivo:projectImport.fileName,campos:projectImport.fields,textoExtraido:projectImport.rawText.slice(0,120000),fecha:new Date().toISOString()} : null,
     });
     const classified=await program.save({assigned:{...program.data.assigned,[workKey(trimmedObra)]:newYear}});
     setObrasMaestras((prev) => [
@@ -831,11 +881,12 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
     setNewObraRecurso("");
     setNewObraTelefono("");
     setNewObraMunicipio("");
+    setProjectImport(null);
     if(!classified){setToast?.({message:"Obra creada. Asigna su convocatoria en Anualidades PROFEA.",type:"error"});return}
     setNewObraCategoria("Encargado de Obra");
     if (setToast) {
       setToast({
-        message: `Obra "${trimmedObra}" añadida con recurso preventivo "${trimmedRecurso}".`,
+        message: `Obra "${trimmedObra}" creada. ${trimmedRecurso ? "Recurso preventivo asignado." : "Recurso preventivo pendiente de asignar."}`,
         type: "success",
       });
     }
@@ -2155,16 +2206,23 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                       Configuración de Obras y Recursos Preventivos
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
-                      Asigne a cada obra su Recurso Preventivo obligatorio y
-                      Categoría del puesto (ej. Encargado de Obra) para el
-                      cumplimiento de la Ley 32/2006 y su inclusión en las
-                      firmas de los reportes técnicos en PDF.
+                      Puede registrar una obra sin designar todavía el recurso preventivo. Su designación deberá completarse antes de los trabajos que legalmente requieran su presencia.
                     </p>
                   </div>
                 </div>
 
                 <ProgramManager/>
-                {/* Formulario de Alta con Recurso Preventivo Obligatorio */}
+                <div className="mt-4 rounded-xl border border-blue-200 dark:border-blue-900 p-4 space-y-3">
+                  <input ref={projectInputRef} type="file" accept=".pdf,.docx,.xlsx,.xls,.json,.txt,.csv" className="hidden" onChange={e=>{const file=e.target.files?.[0];if(file)void handleImportProject(file);e.target.value="";}} />
+                  <button type="button" disabled={projectImportBusy} onClick={()=>projectInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"><Upload className="w-4 h-4"/>{projectImportBusy?"Analizando proyecto...":"Importar proyecto"}</button>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">PDF con texto, Word, Excel, JSON, TXT o CSV. Comprueba los campos reconocidos; los datos no detectados quedan pendientes. Los PDF escaneados requieren reconocimiento OCR.</p>
+                  {projectImport && <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-xs space-y-2">
+                    <p className="font-bold">Vista previa: {projectImport.fileName}</p>
+                    {Object.entries(projectImport.fields).map(([key,val])=><p key={key}><strong>{key}:</strong> {val || "Pendiente de completar"}</p>)}
+                    <button type="button" className="underline" onClick={()=>setProjectImport(null)}>Descartar importación</button>
+                  </div>}
+                </div>
+                {/* Alta de obra con recurso preventivo opcional */}
                 <form
                   onSubmit={handleAddObraWithRecurso}
                   className="mt-5 p-4 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xs space-y-3"
@@ -2172,7 +2230,7 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                   <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-2">
                     <Plus className="w-4 h-4 text-brand-primary" />
                     <span>
-                      Añadir Nueva Obra con Recurso Preventivo Asignado
+                      Añadir nueva obra (recurso preventivo opcional)
                     </span>
                   </div>
                   <label className="block text-xs font-bold">Anualidad PROFEA *
@@ -2209,12 +2267,11 @@ export const Configuracion: React.FC<ConfiguracionProps> = ({
                     </div>
                     <div className="sm:col-span-4">
                       <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
-                        Recurso Preventivo Asignado *
+                        Recurso preventivo (opcional)
                       </label>
                       <input
                         type="text"
-                        required
-                        placeholder="Nombre y Apellidos..."
+                        placeholder="Pendiente de asignar"
                         value={newObraRecurso}
                         onChange={(e) => setNewObraRecurso(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-brand-primary"
